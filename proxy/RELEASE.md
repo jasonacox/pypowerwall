@@ -1,5 +1,11 @@
 ## pyPowerwall Proxy Release Notes
 
+### Proxy t116 (28 Nov 2026)
+
+* Upgraded to pyPowerwall v0.26.0 - see the library release notes. Proxy-visible changes, in v1r mode only:
+  * A request the gateway answers with a request-level fault (busy, timeout, unsupported command and similar) no longer counts toward the LAN->WiFi failover, so a healthy LAN isn't moved to `PW_WIFI_HOST` for 8 minutes (#477).
+  * A reply whose data happens to contain "authorization not verified" is no longer taken for a key error, and key-error warnings no longer log the payload (#477).
+
 ### Proxy t115 (11 Nov 2026)
 
 * `/pod` status flags (`POD_ActiveHeating`, `POD_ChargeComplete`, `POD_ChargeRequest`, `POD_DischargeComplete`, `POD_PermanentlyFaulted`, `POD_PersistentlyFaulted`, `POD_enable_line`) are `null` when the gateway gives no value, instead of `0`. TEDAPI/v1r vitals have no source for them, so the `0` read like a measured "not faulted" (#179). Values the gateway does report are unchanged. Telegraf skips `null` fields, and no Powerwall-Dashboard panel uses these flags.
