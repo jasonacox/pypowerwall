@@ -84,7 +84,6 @@
     wifi_v1r_ready()          # Read-only probe for opt-in WiFi-v1r writes
     network_status(json, details) # Gateway Wi-Fi / Ethernet / cellular status and signal strength - TEDAPI modes only
     authorized_clients(json, details) # Gateway's authorized clients (paired keys) - TEDAPI modes only
-    add_authorized_client(public_key, description) # Register an RSA public key with the gateway (v1r)
     remove_authorized_client(public_key, allow_current_key) # Remove an authorized client's key (v1r)
 
     get_time_remaining()      # Get the backup time remaining on the battery
@@ -1149,26 +1148,15 @@ class Powerwall(object):
             return json.dumps(payload, indent=4, sort_keys=True)
         return payload
 
-    def add_authorized_client(self, public_key, description: str = "pypowerwall") -> Optional[dict]:
-        """
-        Register an RSA public key with the gateway (signed v1r only). The key
-        starts in PENDING_VERIFICATION and times out if it isn't verified in
-        about 10 minutes; keys added locally have not been seen to verify (see
-        TEDAPI.add_authorized_client). Returns the new client record or None.
-        Raises ValueError when ``public_key`` is not an RSA key (nothing is sent).
-        """
-        add = self._tedapi_method("add_authorized_client", v1r_only=True)
-        if add is None:
-            return None
-        return add(public_key, description=description)  # pylint: disable=not-callable
-
     def remove_authorized_client(self, public_key, allow_current_key: bool = False) -> bool:
         """
         Remove an authorized client's key from the gateway (signed v1r only).
-        ``public_key`` is the listed base64 key, PEM, DER bytes, or a unique
-        fingerprint prefix. Removing the key this connection signs with is
-        refused unless ``allow_current_key=True``. Returns True on success.
-        Raises ValueError when ``public_key`` can't be decoded (nothing is sent).
+        ``public_key`` is a fingerprint prefix, or the key as listed (base64),
+        PEM, DER or base64 DER; nothing is sent unless it matches exactly one
+        client in a fresh read of the list. Removing the key this connection
+        signs with is refused unless ``allow_current_key=True``. Returns True
+        on success. Raises ValueError when ``public_key`` can't be decoded
+        (nothing is sent).
         """
         remove = self._tedapi_method("remove_authorized_client", v1r_only=True)
         if remove is None:

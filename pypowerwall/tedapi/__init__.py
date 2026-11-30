@@ -43,7 +43,7 @@
     get_native_status() - Get the gateway's native /api/status
     get_network_status() - Get the gateway's Wi-Fi / Ethernet / cellular network status
     get_authorized_clients() - Get the gateway's authorized clients (paired keys)
-    add_authorized_client(public_key) - Register a public key with the gateway (signed v1r)
+    find_authorized_client(public_key) - The one listed client a key or fingerprint prefix refers to
     remove_authorized_client(public_key) - Remove an authorized client's key (signed v1r)
 
  Note:
@@ -90,7 +90,7 @@ from .queries import apply_query, get_query, QueryRole, EXTRA_SIGNAL_NAMES, PW3_
     PW2_POD_POWER_SIGNAL_NAMES
 from .network_status import NetworkStatus
 from .system_info import SystemInfo, V2026_SYS_SCHEMA, V2024_SYS_SCHEMA
-from .authorized_clients import AuthorizedClient, AuthorizedClients, public_key_bytes, rsa_public_key_der
+from .authorized_clients import AuthorizedClients, public_key_forms, same_key
 
 urllib3.disable_warnings(InsecureRequestWarning)
 
@@ -1303,8 +1303,7 @@ class TEDAPI:
         vehicles, v1r clients such as this one) that may send it signed
         commands, with each key's state (VERIFIED, PENDING_VERIFICATION, ...).
 
-        Read-only. Sent over whichever TEDAPI transport is active; validated
-        on Powerwall 3 over Gateway Wi-Fi (basic) and signed v1r.
+        Read-only. Sent over whichever TEDAPI transport is active.
 
         Args:
             force: bypass the cache
@@ -1437,68 +1436,64 @@ class TEDAPI:
             return None
         return self._authorization_reply(resp, field, name)
 
-    def add_authorized_client(self, public_key, description: str = 'pypowerwall') -> Optional[dict]:
+    def find_authorized_client(self, public_key) -> Optional[dict]:
         """
-        Register an RSA public key with the gateway as a customer app client
-        (Tesla's AddAuthorizedClient), over signed v1r.
-
-        The key starts in PENDING_VERIFICATION and must then be verified
-        within about 10 minutes, or it times out. Validated on Powerwall 3
-        (firmware 26.34.3): the key is listed as PENDING_VERIFICATION with
-        verification HERMES_COMMAND, and the signing key does not vouch for it
-        (no authorized_by). A key added locally over Gateway Wi-Fi basic auth never verified
-        on a Powerwall 3 (firmware 26.34.1): the On/Off switch toggle did not
-        verify it. To register a key that verifies, use
-        ``python -m pypowerwall register`` (Tesla cloud).
+        The authorized client ``public_key`` refers to, from a fresh read of
+        the gateway's list (any TEDAPI transport; read-only).
 
         Args:
-            public_key: the RSA key as PEM (public, or a private key whose
-                        public half is used), DER bytes, or base64 DER
-            description: label stored with the key (shown in the client list)
+            public_key: a fingerprint prefix (at least 8 hex characters), or
+                        the key as listed (base64 ``public_key`` from
+                        get_authorized_clients(details=True)), PEM, DER bytes,
+                        or base64 DER. An RSA key matches in PKCS#1 or
+                        SubjectPublicKeyInfo form.
 
         Returns:
-            The new client record (as in get_authorized_clients(), with
-            details), or None on error.
+            The client as in get_authorized_clients(details=True), or None
+            (logged) when the list can't be read or not exactly one listed
+            client matches.
 
         Raises:
-            ValueError: ``public_key`` is not an RSA key in one of those forms
-                        (nothing is sent).
+            ValueError: ``public_key`` is empty or not a key in one of those
+                        forms (the gateway is not read).
         """
-        key_der = rsa_public_key_der(public_key)
-        description = '' if description is None else str(description)
+        if isinstance(public_key, str) and re.fullmatch(r'[0-9a-fA-F]{8,64}', public_key.strip()):
+            prefix = public_key.strip().lower()
+            what = 'fingerprint prefix'
 
-        def populate(message):
-            req = message.add_authorized_client_request
-            req.type = combined_pb2.AUTHORIZED_CLIENT_TYPE_CUSTOMER_MOBILE_APP
-            req.key_type = combined_pb2.AUTHORIZED_KEY_TYPE_RSA
-            req.public_key = key_der
-            req.description = description
+            def matches(client):
+                return (client.get('fingerprint') or '').startswith(prefix)
+        else:
+            forms = public_key_forms(public_key)
+            what = 'key'
 
-        try:
-            reply = self._authorization_command('add_authorized_client', populate,
-                                                'add_authorized_client_response')
-        except Exception as exc:  # pylint: disable=broad-except
-            log.error('add_authorized_client failed: %s', exc)
+            def matches(client):
+                return bool(client.get('public_key')) and same_key(base64.b64decode(client['public_key']), forms)
+        # A fresh list through the getter, so the read takes its API lock.
+        listing = self.get_authorized_clients(force=True, details=True)
+        if listing is None:
+            log.error('Authorized clients: could not read the list to find the client')
             return None
-        if reply is None:
+        found = [c for c in listing['clients'] if matches(c)]
+        if len(found) != 1:
+            log.error('Authorized clients: the %s matches %d listed clients (need exactly 1)', what, len(found))
             return None
-        client = AuthorizedClient.from_proto(reply.client)
-        log.info('add_authorized_client: key %s is %s', client.fingerprint, client.state_name)
-        return client.to_dict(details=True, current_key=self._current_public_key())
+        return found[0]
 
     def remove_authorized_client(self, public_key, allow_current_key: bool = False) -> bool:
         """
         Remove an authorized client's key from the gateway (Tesla's
         RemoveAuthorizedClient), over signed v1r. The client can no longer
         send signed commands; re-adding it needs registration and
-        verification again. Validated on Powerwall 3 (firmware 26.34.3): the
-        key disappears from the client list.
+        verification again.
+
+        The key is looked up first (find_authorized_client()): nothing is sent
+        unless exactly one listed client matches, and the gateway is then sent
+        that client's key exactly as listed.
 
         Args:
-            public_key: the key as listed (base64 ``public_key`` from
-                        get_authorized_clients(details=True)), PEM, DER bytes,
-                        or a fingerprint prefix (at least 8 hex characters)
-                        that matches exactly one listed client
+            public_key: a fingerprint prefix or a key, as find_authorized_client()
+                        takes it
             allow_current_key: remove the key this connection signs with.
                         Refused by default: it would lock this client out.
 
@@ -1510,23 +1505,23 @@ class TEDAPI:
                         forms (nothing is sent).
         """
         if not self.v1r:
-            # Before the fingerprint lookup, which would read the gateway.
+            # Before the lookup, which would read the gateway.
             log.error('remove_authorized_client requires v1r transport')
             return False
         try:
-            key = self._resolve_client_key(public_key)
+            client = self.find_authorized_client(public_key)
         except ValueError:
             raise
         except Exception as exc:  # pylint: disable=broad-except
             log.error('remove_authorized_client failed: %s', exc)
             return False
-        if key is None:
+        if client is None:
             return False
-        current = self._current_public_key()
-        if current is not None and key == current and not allow_current_key:
+        if client['current_key'] and not allow_current_key:
             log.error('remove_authorized_client: refusing to remove the key this connection '
-                      'signs with (pass allow_current_key=True to remove it anyway)')
+                      'signs with (API only: allow_current_key=True removes it anyway)')
             return False
+        key = base64.b64decode(client['public_key'])
 
         def populate(message):
             message.remove_authorized_client_request.public_key = key
@@ -1539,28 +1534,8 @@ class TEDAPI:
             return False
         if reply is None:
             return False
-        log.info('remove_authorized_client: removed key %s', AuthorizedClient(public_key=key).fingerprint)
+        log.info('remove_authorized_client: removed key %s', client['fingerprint'])
         return True
-
-    def _resolve_client_key(self, public_key) -> Optional[bytes]:
-        """Key bytes for remove_authorized_client: a listed key, or the unique
-        client whose fingerprint starts with a hex prefix (None, logged, when
-        the list can't be read or the prefix doesn't match exactly one).
-        Raises ValueError for a key that can't be decoded."""
-        if isinstance(public_key, str) and re.fullmatch(r'[0-9a-fA-F]{8,64}', public_key.strip()):
-            # A fresh list through the getter, so the read takes its API lock.
-            listing = self.get_authorized_clients(force=True, details=True)
-            if listing is None:
-                log.error('remove_authorized_client: could not list clients to match the fingerprint')
-                return None
-            prefix = public_key.strip().lower()
-            matches = [c for c in listing['clients'] if (c.get('fingerprint') or '').startswith(prefix)]
-            if len(matches) != 1:
-                log.error('remove_authorized_client: fingerprint prefix matches %d clients (need exactly 1)',
-                          len(matches))
-                return None
-            return base64.b64decode(matches[0]['public_key'])
-        return public_key_bytes(public_key)
 
     @uses_api_lock
     def get_network_status(self, self_function=None, force=False, details=False):
@@ -2491,14 +2466,10 @@ class TEDAPI:
     def _v1r_request_refused(self) -> bool:
         """Whether the last LAN v1r request on this thread got a request-level
         fault back (TEDAPIv1r.request_fault()): the gateway answered, so the
-        None it returned isn't a LAN failure."""
-        try:
-            fault = getattr(self.v1r_transport, 'request_fault', lambda: None)()
-        except Exception:  # pylint: disable=broad-except
-            return False
-        # An int only: a transport without request_fault(), or a Mock standing
-        # in for one, keeps counting a None as a LAN failure.
-        return isinstance(fault, int)
+        None it returned isn't a LAN failure. A transport without
+        request_fault(), or a Mock standing in for one, keeps counting a None
+        as a LAN failure."""
+        return self._request_fault_name(self.v1r_transport) is not None
 
     def _lan_record(self, ok: bool) -> None:
         """Count one LAN request's outcome; the LAN_TRIP_AFTER-th consecutive

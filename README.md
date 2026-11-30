@@ -297,7 +297,7 @@ The gateway reports one of these states for the key. The values match `tesla_fle
 | 3 | `VERIFIED` | Ready for use. |
 | 4 | `REMOVED` | The key was removed from the gateway. |
 
-To see every key paired with your gateway and its state, run `python -m pypowerwall tedapi -gw_pwd ABCDEXXXXX -clients` (add `-details` for descriptions and public keys), or call `pw.authorized_clients()`. Over v1r, `current_key` marks the key you are connected with. A stale key (for example one stuck in state 2) can be removed over v1r with `-remove_client <fingerprint prefix>` or `pw.remove_authorized_client(...)`; removing the key you are connected with is refused unless you pass `allow_current_key=True`. `-add_client <key file>` / `pw.add_authorized_client(...)` registers a key locally over v1r, but locally added keys have not been seen to verify: use the registration tool above for a usable key.
+To see every key paired with your gateway and its state, run `python -m pypowerwall tedapi -gw_pwd ABCDEXXXXX -clients` (add `-details` for descriptions and public keys), or call `pw.authorized_clients()`. Over v1r, `current_key` marks the key you are connected with. A stale key (for example one stuck in state 2) can be removed over v1r with `-remove_client <fingerprint prefix>`, which shows the matching client before asking, or `pw.remove_authorized_client(...)`. Removing the key you are connected with is refused (the Python API allows it with `allow_current_key=True`).
 
 State 2 is a timeout, not a stage between 1 and 3. Every "1 → 2" seen after a breaker toggle is the window expiring, not the toggle being noticed. Thanks to [@LAE1990](https://github.com/LAE1990) for working this out on UK Powerwall 3 units, firmware 26.x ([#354](https://github.com/jasonacox/pypowerwall/issues/354)).
 
@@ -763,7 +763,6 @@ print("System Status: %r\n" % pw.system_status())
     resume_battery_operation() # Release a battery power setpoint - v1r only
     get_backup_events()       # Get current backup events - v1r mode only
     authorized_clients(jsonformat, details) # Keys paired with the gateway and their state - TEDAPI modes
-    add_authorized_client(public_key, description) # Register an RSA public key with the gateway - v1r only
     remove_authorized_client(public_key, allow_current_key) # Remove a paired key - v1r only
     wifi_v1r_ready()          # Read-only probe for opt-in WiFi-v1r writes
     network_status(jsonformat, details) # Gateway Wi-Fi / Ethernet / cellular status and signal strength - TEDAPI modes only

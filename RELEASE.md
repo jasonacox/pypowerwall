@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-* feat(tedapi): new `Powerwall.authorized_clients()` (and `TEDAPI.get_authorized_clients()`) lists the keys paired with the gateway: each key's fingerprint, type, roles, state and when it was added, with the key the v1r connection signs with marked. `details=True` adds descriptions and public keys. Read-only, cached like the other TEDAPI getters, and validated on a Powerwall 3 (firmware 26.34.3) over Gateway Wi-Fi and v1r. `add_authorized_client()` and `remove_authorized_client()` add or remove a key over signed v1r, validated on the same Powerwall 3. A key added this way still waits for verification, and removing the connection's own key is refused unless `allow_current_key=True`. CLI: `python -m pypowerwall tedapi -clients [-details]`, `-add_client KEY_FILE`, `-remove_client KEY [-yes]`. Thanks @cnapagoda (#483).
+* feat(tedapi): new `Powerwall.authorized_clients()` (and `TEDAPI.get_authorized_clients()`) lists the keys paired with the gateway and their state, marking the key the v1r connection signs with (`details=True` adds descriptions and public keys). `remove_authorized_client()` removes a listed key over signed v1r, except the connection's own key unless `allow_current_key=True`. CLI: `python -m pypowerwall tedapi -clients [-details]` and `-remove_client KEY [-yes]`. Thanks @cnapagoda (#483).
 
 ## v0.26.0 - Gateway Network Status and Cloud Calendar History
 

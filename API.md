@@ -311,7 +311,9 @@ The battery dispatch protobuf schema is documented by
 ### Authorized Clients
 
 The gateway's authorized clients are the public keys (Tesla app, vehicles, v1r
-clients such as pypowerwall) that may send it signed commands.
+clients such as pypowerwall) that may send it signed commands. Validated on
+Powerwall 3 (firmware 26.34.3): the list over Gateway Wi-Fi and v1r, removal
+over v1r.
 
 - `authorized_clients(jsonformat=False, details=False, force=False)` → dict/str/None
   Read-only, in any TEDAPI mode (Gateway Wi-Fi or v1r). Returns
@@ -324,23 +326,13 @@ clients such as pypowerwall) that may send it signed commands.
   connection signs with; `None` outside v1r). `details=True` adds
   `description`, `identifier` and the base64 `public_key`.
 
-- `add_authorized_client(public_key, description="pypowerwall")` → dict/None
-  v1r only. Registers an RSA public key (PEM, DER or base64; a private key PEM
-  is reduced to its public half) as a customer app client. The key starts in
-  `PENDING_VERIFICATION` and times out after about 10 minutes unless verified.
-  Keys added locally have not been seen to verify; register keys with
-  `python -m pypowerwall register`. Validated on Powerwall 3 (firmware
-  26.34.3): the new key is `PENDING_VERIFICATION` with verification
-  `HERMES_COMMAND` and no `authorized_by`. Raises `ValueError` for a key that
-  isn't RSA or can't be read; nothing is sent.
-
 - `remove_authorized_client(public_key, allow_current_key=False)` → bool
-  v1r only. Removes a key, given as the listed base64 `public_key`, PEM, DER,
-  or a fingerprint prefix (8+ hex characters) matching exactly one client.
-  Removing the key this connection signs with is refused unless
-  `allow_current_key=True`. Validated on Powerwall 3 (firmware 26.34.3): the
-  key disappears from the list. Raises `ValueError` for a key that can't be
-  decoded; nothing is sent.
+  v1r only. `public_key` is a fingerprint prefix (8+ hex characters), or the
+  key as the listed base64 `public_key`, PEM, DER or base64 DER. It is looked
+  up in a fresh read of the list, and nothing is sent unless exactly one client
+  matches; the gateway is then sent that client's key as listed. Removing the
+  key this connection signs with is refused unless `allow_current_key=True`.
+  Raises `ValueError` for a key that can't be decoded; nothing is sent.
 
 ### Backup Events (v1r mode only)
 

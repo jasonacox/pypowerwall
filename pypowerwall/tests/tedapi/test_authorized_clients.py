@@ -1,11 +1,11 @@
 """Offline tests for the authorized clients (paired keys) path.
 
-These exercise TEDAPI.get_authorized_clients / add_authorized_client /
+These exercise TEDAPI.get_authorized_clients / find_authorized_client /
 remove_authorized_client against the real generated protobufs (no gateway): the
-list, add and remove request bytes validated on hardware, the
-response parse for each transport, key normalization, the guard against removing
-the key a connection signs with, and that descriptions stay out of default
-output and logs.
+list and remove request bytes validated on hardware, the response parse for
+each transport, matching a key in any form to the listed one, the guard against
+removing the key a connection signs with, and that descriptions stay out of
+default output and logs.
 """
 import base64
 import hashlib
@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from pypowerwall.tedapi import TEDAPI
 from pypowerwall.tedapi.auth_mode import AuthMode
 from pypowerwall.tedapi.authorized_clients import (AuthorizedClient, AuthorizedClients, enum_label,
-                                                   fingerprint, public_key_bytes, rsa_public_key_der)
+                                                   fingerprint, public_key_forms, same_key)
 from pypowerwall.tedapi.protobuf.V2024_06 import tedapi_combined_pb2 as combined_pb2
 from pypowerwall.tedapi.tedapi_v1r import TEDAPIv1r
 
@@ -43,6 +43,10 @@ _OWN = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 _OTHER = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 OWN_DER = _OWN.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.PKCS1)
 OTHER_DER = _OTHER.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.PKCS1)
+OWN_SPKI = _OWN.public_key().public_bytes(serialization.Encoding.DER,
+                                          serialization.PublicFormat.SubjectPublicKeyInfo)
+OWN_PEM = _OWN.public_key().public_bytes(serialization.Encoding.PEM,
+                                         serialization.PublicFormat.SubjectPublicKeyInfo)
 OTHER_SPKI = _OTHER.public_key().public_bytes(serialization.Encoding.DER,
                                               serialization.PublicFormat.SubjectPublicKeyInfo)
 OTHER_PEM = _OTHER.public_key().public_bytes(serialization.Encoding.PEM,
@@ -50,8 +54,10 @@ OTHER_PEM = _OTHER.public_key().public_bytes(serialization.Encoding.PEM,
 OTHER_PRIVATE_PEM = _OTHER.private_bytes(serialization.Encoding.PEM,
                                          serialization.PrivateFormat.TraditionalOpenSSL,
                                          serialization.NoEncryption())
-EC_PEM = ec.generate_private_key(ec.SECP256R1()).public_key().public_bytes(
-    serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+_EC = ec.generate_private_key(ec.SECP256R1()).public_key()
+EC_PEM = _EC.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+EC_SPKI = _EC.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+EC_POINT = _EC.public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
 
 # The bare MessageEnvelope that listed the clients on a Powerwall 3 (firmware
 # 26.34.3, signed v1r and Gateway Wi-Fi basic, 2026-11-14): deliveryChannel
@@ -267,119 +273,7 @@ def test_list_reply_built_with_the_v2026_schema_parses():
     assert client['current_key'] is False
 
 
-# ── add ─────────────────────────────────────────────────────────────────────
-
-def _add_reply(key=OTHER_DER):
-    env = combined_pb2.MessageEnvelope()
-    _record(env.authorization.add_authorized_client_response.client, key,
-            state=combined_pb2.AUTHORIZED_STATE_PENDING_VERIFICATION)
-    return env.SerializeToString()
-
-
-@pytest.mark.parametrize('key', [OTHER_DER, OTHER_SPKI, OTHER_PEM, OTHER_PEM.decode(), OTHER_PRIVATE_PEM,
-                                 base64.b64encode(OTHER_DER).decode(), base64.b64encode(OTHER_SPKI).decode()])
-def test_add_sends_pkcs1_der_for_any_key_form(key):
-    api = _make_api(v1r=True)
-    api.v1r_transport.post_v1r.return_value = _add_reply()
-    result = api.add_authorized_client(key, description='HA test')
-    sent = combined_pb2.MessageEnvelope()
-    sent.ParseFromString(api.v1r_transport.post_v1r.call_args[0][0])
-    req = sent.authorization.add_authorized_client_request
-    assert req.public_key == OTHER_DER
-    assert req.description == 'HA test'
-    assert req.type == combined_pb2.AUTHORIZED_CLIENT_TYPE_CUSTOMER_MOBILE_APP
-    assert req.key_type == combined_pb2.AUTHORIZED_KEY_TYPE_RSA
-    assert result['state'] == 'PENDING_VERIFICATION'
-    assert result['fingerprint'] == fingerprint(OTHER_DER)
-    assert result['current_key'] is False
-    assert result['description'] == DESCRIPTION
-
-
-def test_add_command_envelope_bytes():
-    api = _make_api(v1r=True)
-    api.v1r_transport.post_v1r.return_value = _add_reply()
-    api.add_authorized_client(OTHER_DER, description='x')
-    payload, din = api.v1r_transport.post_v1r.call_args[0]
-    assert din == DIN
-    assert payload.startswith(COMMAND_HEADER + b'\x62')
-
-
-@v2026_only
-def test_add_command_matches_the_v2026_schema():
-    api = _make_api(v1r=True)
-    api.v1r_transport.post_v1r.return_value = _add_reply()
-    api.add_authorized_client(OTHER_DER, description='HA test')
-    env = _ed.MessageEnvelope()
-    env.deliveryChannel = _ed.DELIVERY_CHANNEL_HERMES_COMMAND
-    env.sender.authorizedClient = _ed.AUTHORIZED_CLIENT_TYPE_CUSTOMER_MOBILE_APP
-    env.recipient.din = DIN
-    req = env.authorization.addAuthorizedClientRequest
-    req.type = _ed.AUTHORIZED_CLIENT_TYPE_CUSTOMER_MOBILE_APP
-    req.description = 'HA test'
-    req.keyType = _ed.AUTHORIZED_KEY_TYPE_RSA
-    req.publicKey = OTHER_DER
-    assert api.v1r_transport.post_v1r.call_args[0][0] == env.SerializeToString()
-
-
-@pytest.mark.parametrize('key', [EC_PEM, b'', '', 'not a key!', b'\x00\x01garbage', 42])
-def test_add_rejects_bad_keys_without_sending(key):
-    """An invalid argument raises ValueError, as the other setters do."""
-    api = _make_api(v1r=True)
-    with pytest.raises(ValueError):
-        api.add_authorized_client(key)
-    api.v1r_transport.post_v1r.assert_not_called()
-
-
-def test_add_needs_v1r(caplog):
-    api = _make_api()
-    with patch.object(api, '_post_tedapi') as post:
-        assert api.add_authorized_client(OTHER_DER) is None
-    post.assert_not_called()
-    assert 'add_authorized_client requires v1r transport' in caplog.text
-
-
-def test_add_gateway_error_and_no_reply(caplog):
-    api = _make_api(v1r=True)
-    api.v1r_transport.post_v1r.return_value = _error_envelope(7, 'Permission denied').SerializeToString()
-    assert api.add_authorized_client(OTHER_DER) is None
-    assert 'gateway returned error 7: Permission denied' in caplog.text
-    api.v1r_transport.post_v1r.return_value = None
-    assert api.add_authorized_client(OTHER_DER) is None
-    assert 'add_authorized_client: the gateway did not confirm the request' in caplog.text
-    assert 'refused' not in caplog.text
-
-
-def test_add_transport_exception_is_logged(caplog):
-    api = _make_api(v1r=True)
-    api.v1r_transport.post_v1r.side_effect = RuntimeError('boom')
-    assert api.add_authorized_client(OTHER_DER) is None
-    assert 'add_authorized_client failed: boom' in caplog.text
-
-
-def test_add_without_write_transport_or_connection(caplog):
-    api = _make_api(v1r=True)
-    with patch.object(api, '_v1r_write_transport', return_value=None):
-        assert api.add_authorized_client(OTHER_DER) is None
-    assert 'requires an available signed-v1r transport' in caplog.text
-    api.din = None
-    with patch.object(api, 'connect', return_value=None):
-        assert api.add_authorized_client(OTHER_DER) is None
-    assert 'Not connected - unable to add_authorized_client' in caplog.text
-
-
-def test_add_and_remove_drop_the_cached_list():
-    api = _make_api(v1r=True)
-    api._cache_put('authorized_clients', AuthorizedClients())
-    api.v1r_transport.post_v1r.return_value = _add_reply()
-    api.add_authorized_client(OTHER_DER)
-    assert 'authorized_clients' not in api.pwcache
-    api._cache_put('authorized_clients', AuthorizedClients())
-    api.v1r_transport.post_v1r.return_value = None
-    assert api.remove_authorized_client(OTHER_DER) is False
-    assert 'authorized_clients' not in api.pwcache
-
-
-# ── remove ──────────────────────────────────────────────────────────────────
+# ── find / remove ───────────────────────────────────────────────────────────
 
 def _remove_reply():
     env = combined_pb2.MessageEnvelope()
@@ -387,83 +281,167 @@ def _remove_reply():
     return env.SerializeToString()
 
 
-def test_remove_command_bytes_are_pinned():
-    api = _make_api(v1r=True)
+def _listing(*keys):
+    """A list reply with one client per key, in order."""
+    env = combined_pb2.MessageEnvelope()
+    for key in keys:
+        _record(env.authorization.list_authorized_clients_response.clients.add(), key)
+    return env
+
+
+def _listed(api, env=None):
+    """The gateway lists ``env``: by default OWN_DER (the key the connection
+    signs with) and OTHER_DER."""
+    return patch.object(api, '_post_tedapi', return_value=_wrap(env or _list_envelope(), True))
+
+
+def _removing(api):
     api.v1r_transport.post_v1r.return_value = _remove_reply()
-    assert api.remove_authorized_client(b'\x01\x02\x03') is True
+    return api
+
+
+def _sent_key(api):
+    sent = combined_pb2.MessageEnvelope()
+    sent.ParseFromString(api.v1r_transport.post_v1r.call_args[0][0])
+    return sent.authorization.remove_authorized_client_request.public_key
+
+
+def test_remove_command_bytes_are_pinned():
+    api = _removing(_make_api(v1r=True))
+    with _listed(api, _listing(b'\x01\x02\x03')):
+        assert api.remove_authorized_client(b'\x01\x02\x03') is True
     # AuthorizationMessages field 3 (tag 0x1a) carrying public_key (tag 0x0a).
     assert api.v1r_transport.post_v1r.call_args[0][0] == COMMAND_HEADER + b'\x62\x07\x1a\x05\x0a\x03\x01\x02\x03'
 
 
-@pytest.mark.parametrize('key', [OTHER_DER, base64.b64encode(OTHER_DER).decode(), OTHER_PEM, OTHER_PRIVATE_PEM])
-def test_remove_accepts_listed_base64_der_or_pem(key):
-    api = _make_api(v1r=True)
-    api.v1r_transport.post_v1r.return_value = _remove_reply()
-    assert api.remove_authorized_client(key) is True
-    sent = combined_pb2.MessageEnvelope()
-    sent.ParseFromString(api.v1r_transport.post_v1r.call_args[0][0])
-    assert sent.authorization.remove_authorized_client_request.public_key == OTHER_DER
+@pytest.mark.parametrize('key', [OTHER_DER, OTHER_SPKI, OTHER_PEM, OTHER_PEM.decode(), OTHER_PRIVATE_PEM,
+                                 base64.b64encode(OTHER_DER).decode(), base64.b64encode(OTHER_SPKI).decode(),
+                                 base64.b64encode(OTHER_DER) + b'\n', fingerprint(OTHER_DER)[:8].upper()],
+                         ids=['pkcs1-der', 'spki-der', 'pem', 'pem-str', 'private-pem', 'listed-base64',
+                              'spki-base64', 'base64-file', 'fingerprint'])
+def test_remove_sends_the_listed_key_for_any_form(key):
+    api = _removing(_make_api(v1r=True))
+    with _listed(api):
+        assert api.remove_authorized_client(key) is True
+    assert _sent_key(api) == OTHER_DER
 
 
-def test_remove_by_fingerprint_prefix():
-    api = _make_api(v1r=True)
-    with patch.object(api, '_post_tedapi', return_value=_wrap(_list_envelope(), True)):
-        api.v1r_transport.post_v1r.return_value = _remove_reply()
-        assert api.remove_authorized_client(fingerprint(OTHER_DER)[:8].upper()) is True
-    sent = combined_pb2.MessageEnvelope()
-    sent.ParseFromString(api.v1r_transport.post_v1r.call_args[0][0])
-    assert sent.authorization.remove_authorized_client_request.public_key == OTHER_DER
+def test_remove_sends_the_key_as_the_gateway_lists_it():
+    api = _removing(_make_api(v1r=True))
+    with _listed(api, _listing(OWN_DER, OTHER_SPKI)):
+        assert api.remove_authorized_client(OTHER_DER) is True
+    assert _sent_key(api) == OTHER_SPKI
 
 
-def test_remove_by_fingerprint_needs_a_unique_match(caplog):
-    api = _make_api(v1r=True)
-    env = _list_envelope()
-    _record(env.authorization.list_authorized_clients_response.clients.add(), OTHER_DER)
-    with patch.object(api, '_post_tedapi', return_value=_wrap(env, True)):
-        assert api.remove_authorized_client(fingerprint(OTHER_DER)[:8]) is False
-        assert api.remove_authorized_client('00000000') is False
+@pytest.mark.parametrize('listed', [EC_POINT, EC_SPKI], ids=['x962-point', 'spki'])
+def test_remove_finds_an_ec_key_from_its_pem(listed):
+    api = _removing(_make_api(v1r=True))
+    with _listed(api, _listing(OWN_DER, listed)):
+        assert api.remove_authorized_client(EC_PEM) is True
+    assert _sent_key(api) == listed
+
+
+@pytest.mark.parametrize('key', [b'\x01\x02\x03', EC_PEM, base64.b64encode(EC_SPKI).decode(), '00000000'],
+                         ids=['raw-bytes', 'ec-pem', 'ec-base64', 'fingerprint'])
+def test_remove_sends_nothing_for_an_unlisted_key(key, caplog):
+    api = _removing(_make_api(v1r=True))
+    with _listed(api):
+        assert api.remove_authorized_client(key) is False
     api.v1r_transport.post_v1r.assert_not_called()
-    assert 'matches 2 clients' in caplog.text and 'matches 0 clients' in caplog.text
+    assert 'matches 0 listed clients (need exactly 1)' in caplog.text
+
+
+def test_remove_needs_a_unique_match(caplog):
+    api = _removing(_make_api(v1r=True))
+    with _listed(api, _listing(OWN_DER, OTHER_DER, OTHER_DER)):
+        assert api.remove_authorized_client(fingerprint(OTHER_DER)[:8]) is False
+        assert api.remove_authorized_client(OTHER_SPKI) is False
+    api.v1r_transport.post_v1r.assert_not_called()
+    assert 'the fingerprint prefix matches 2 listed clients' in caplog.text
+    assert 'the key matches 2 listed clients' in caplog.text
     with patch.object(api, '_post_tedapi', return_value=None):
-        assert api.remove_authorized_client('00000000') is False
-    assert 'could not list clients' in caplog.text
+        assert api.remove_authorized_client(OTHER_DER) is False
+    api.v1r_transport.post_v1r.assert_not_called()
+    assert 'could not read the list to find the client' in caplog.text
 
 
-def test_remove_refuses_the_current_key_unless_allowed(caplog):
-    api = _make_api(v1r=True)
-    api.v1r_transport.post_v1r.return_value = _remove_reply()
-    assert api.remove_authorized_client(OWN_DER) is False
+@pytest.mark.parametrize('key', [OWN_DER, OWN_SPKI, base64.b64encode(OWN_SPKI).decode(), OWN_PEM,
+                                 base64.b64encode(OWN_DER) + b'\n', fingerprint(OWN_DER)[:12]],
+                         ids=['pkcs1-der', 'spki-der', 'spki-base64', 'pem', 'base64-file', 'fingerprint'])
+def test_remove_refuses_the_current_key_in_any_form(key, caplog):
+    api = _removing(_make_api(v1r=True))
+    with _listed(api):
+        assert api.remove_authorized_client(key) is False
     api.v1r_transport.post_v1r.assert_not_called()
     assert 'refusing to remove the key this connection signs with' in caplog.text
-    assert api.remove_authorized_client(OWN_DER, allow_current_key=True) is True
 
 
-def test_remove_refuses_current_key_found_by_fingerprint():
-    api = _make_api(v1r=True)
-    with patch.object(api, '_post_tedapi', return_value=_wrap(_list_envelope(), True)):
-        assert api.remove_authorized_client(fingerprint(OWN_DER)[:12]) is False
+def test_remove_refuses_the_current_key_read_from_a_file(tmp_path):
+    """What ``-remove_client key.b64`` does with the listed base64 key saved
+    to a file."""
+    from pypowerwall.tedapi.__main__ import _read_key_argument
+    key_file = tmp_path / 'key.b64'
+    key_file.write_text(base64.b64encode(OWN_DER).decode() + '\n')
+    api = _removing(_make_api(v1r=True))
+    with _listed(api):
+        assert api.remove_authorized_client(_read_key_argument(str(key_file))) is False
     api.v1r_transport.post_v1r.assert_not_called()
 
 
-@pytest.mark.parametrize('key', ['', b'', 'not base64!',
+def test_current_key_is_recognised_in_either_listed_encoding():
+    api = _removing(_make_api(v1r=True))
+    with _listed(api, _listing(OWN_SPKI, OTHER_DER)):
+        assert [c['current_key'] for c in api.get_authorized_clients(force=True)['clients']] == [True, False]
+        assert api.remove_authorized_client(OWN_DER) is False
+    api.v1r_transport.post_v1r.assert_not_called()
+
+
+def test_remove_current_key_when_allowed():
+    api = _removing(_make_api(v1r=True))
+    with _listed(api):
+        assert api.remove_authorized_client(OWN_SPKI, allow_current_key=True) is True
+    assert _sent_key(api) == OWN_DER
+
+
+@pytest.mark.parametrize('key', ['', b'', '   ', 'not base64!', '====', '==',
                                  '-----BEGIN PUBLIC KEY-----\nxx\n-----END PUBLIC KEY-----', 42])
-def test_remove_rejects_bad_keys(key):
+def test_bad_keys_raise_before_reading_the_gateway(key):
     """An invalid argument raises ValueError, as the other setters do."""
-    api = _make_api(v1r=True)
-    with pytest.raises(ValueError):
-        api.remove_authorized_client(key)
+    api = _removing(_make_api(v1r=True))
+    with patch.object(api, '_post_tedapi') as post:
+        with pytest.raises(ValueError):
+            api.remove_authorized_client(key)
+        with pytest.raises(ValueError):
+            api.find_authorized_client(key)
+    post.assert_not_called()
     api.v1r_transport.post_v1r.assert_not_called()
 
 
-def test_fingerprint_lookup_reads_through_the_locked_getter():
+def test_find_is_read_only_and_works_without_v1r():
+    api = _make_api()
+    with patch.object(api, '_post_tedapi', return_value=_wrap(_list_envelope(), False)):
+        client = api.find_authorized_client(OTHER_SPKI)
+    assert client['fingerprint'] == fingerprint(OTHER_DER)
+    assert client['description'] == DESCRIPTION
+    assert base64.b64decode(client['public_key']) == OTHER_DER
+    assert client['current_key'] is None
+
+
+def test_lookup_reads_through_the_locked_getter():
     """The lookup is a get_authorized_clients() read under its API lock, like
     the other TEDAPI reads, not an unlocked fetch."""
-    api = _make_api(v1r=True)
-    with patch.object(api, '_post_tedapi', return_value=_wrap(_list_envelope(), True)), \
-            patch.object(api, '_api_lock', wraps=api._api_lock) as lock:
-        api.v1r_transport.post_v1r.return_value = _remove_reply()
-        assert api.remove_authorized_client(fingerprint(OTHER_DER)[:8]) is True
+    api = _removing(_make_api(v1r=True))
+    with _listed(api), patch.object(api, '_api_lock', wraps=api._api_lock) as lock:
+        assert api.remove_authorized_client(OTHER_DER) is True
     assert [getattr(c.args[0], '__name__', None) for c in lock.call_args_list] == ['get_authorized_clients']
+
+
+def test_remove_drops_the_cached_list():
+    api = _make_api(v1r=True)
+    api.v1r_transport.post_v1r.return_value = None
+    with _listed(api):
+        assert api.remove_authorized_client(OTHER_DER) is False
+    assert 'authorized_clients' not in api.pwcache
 
 
 def test_remove_needs_v1r_and_reports_errors(caplog):
@@ -475,11 +453,30 @@ def test_remove_needs_v1r_and_reports_errors(caplog):
     assert 'remove_authorized_client requires v1r transport' in caplog.text
     api = _make_api(v1r=True)
     api.v1r_transport.post_v1r.return_value = _error_envelope(5, 'not found').SerializeToString()
-    assert api.remove_authorized_client(OTHER_DER) is False
-    assert 'gateway returned error 5: not found' in caplog.text
-    api.v1r_transport.post_v1r.side_effect = RuntimeError('boom')
-    assert api.remove_authorized_client(OTHER_DER) is False
-    assert 'remove_authorized_client failed: boom' in caplog.text
+    with _listed(api):
+        assert api.remove_authorized_client(OTHER_DER) is False
+        assert 'gateway returned error 5: not found' in caplog.text
+        api.v1r_transport.post_v1r.side_effect = RuntimeError('boom')
+        assert api.remove_authorized_client(OTHER_DER) is False
+        assert 'remove_authorized_client failed: boom' in caplog.text
+    with patch.object(api, 'find_authorized_client', side_effect=RuntimeError('lookup')):
+        assert api.remove_authorized_client(OTHER_DER) is False
+    assert 'remove_authorized_client failed: lookup' in caplog.text
+
+
+def test_remove_without_write_transport_or_connection(caplog):
+    api = _make_api(v1r=True)
+    with _listed(api), patch.object(api, '_v1r_write_transport', return_value=None):
+        assert api.remove_authorized_client(OTHER_DER) is False
+    assert 'requires an available signed-v1r transport' in caplog.text
+    with _listed(api):
+        found = api.find_authorized_client(OTHER_DER)
+    # Disconnected between the lookup and the command.
+    api.din = None
+    with patch.object(api, 'find_authorized_client', return_value=found), \
+            patch.object(api, 'connect', return_value=None):
+        assert api.remove_authorized_client(OTHER_DER) is False
+    assert 'Not connected - unable to remove_authorized_client' in caplog.text
 
 
 def test_current_key_comes_from_either_v1r_transport():
@@ -528,13 +525,14 @@ def test_empty_added_time_is_none():
 
 def test_key_helpers():
     assert fingerprint(b'') is None
-    assert rsa_public_key_der(OTHER_PRIVATE_PEM.decode()) == OTHER_DER
-    assert public_key_bytes(OTHER_SPKI) == OTHER_SPKI   # raw bytes pass through as listed
-    assert public_key_bytes(bytearray(b'\x01')) == b'\x01'
+    assert public_key_forms(OTHER_SPKI) == [OTHER_SPKI, OTHER_DER]   # as given, then PKCS#1
+    assert public_key_forms(OTHER_PRIVATE_PEM.decode()) == [OTHER_DER]
+    assert public_key_forms(EC_PEM) == [EC_SPKI, EC_POINT]
+    assert public_key_forms(bytearray(b'\x01')) == [b'\x01']
+    assert same_key(OTHER_SPKI, [OTHER_DER]) and same_key(EC_POINT, public_key_forms(EC_PEM))
+    assert not same_key(OWN_DER, public_key_forms(OTHER_DER)) and not same_key(b'', [b''])
     with pytest.raises(ValueError):
-        public_key_bytes('====')
-    with pytest.raises(ValueError):
-        rsa_public_key_der(EC_PEM)
+        public_key_forms('====')
 
 
 def test_details_copy_is_independent_and_timestamps_are_utc():
@@ -588,12 +586,10 @@ def test_list_failure_without_a_refusal_adds_nothing(caplog):
     assert 'refused' not in caplog.text
 
 
-@pytest.mark.parametrize('call', [lambda api: api.add_authorized_client(OTHER_DER),
-                                  lambda api: api.remove_authorized_client(OTHER_DER)],
-                         ids=['add', 'remove'])
-def test_refused_write_is_named(call, caplog):
+def test_refused_remove_is_named(caplog):
     api = _refusing(_make_api(v1r=True), combined_pb2.MESSAGEFAULT_ERROR_INVALID_COMMAND)
-    assert not call(api)
+    with _listed(api):
+        assert api.remove_authorized_client(OTHER_DER) is False
     assert 'the gateway refused the request (MESSAGEFAULT_ERROR_INVALID_COMMAND)' in caplog.text
     assert 'did not confirm' not in caplog.text
 
@@ -634,20 +630,19 @@ class TestThroughTheRealTransport:
         with warnings.catch_warnings(), caplog.at_level(logging.DEBUG):
             warnings.simplefilter('ignore')
             assert api.get_authorized_clients() is None
-            assert api.add_authorized_client(OTHER_DER) is None
-            assert api.remove_authorized_client(OTHER_DER) is False
+            with _listed(api):
+                assert api.remove_authorized_client(OTHER_DER) is False
         return caplog.text
 
     def test_timeout_fault_is_named(self, caplog):
         text = self._run(_gateway(_fault(TIMEOUT)), caplog)
         assert 'Authorized clients: the gateway refused the request over v1r (MESSAGEFAULT_ERROR_TIMEOUT)' in text
-        assert 'add_authorized_client: the gateway refused the request (MESSAGEFAULT_ERROR_TIMEOUT)' in text
         assert 'remove_authorized_client: the gateway refused the request (MESSAGEFAULT_ERROR_TIMEOUT)' in text
 
     def test_lan_outage_is_not_a_refusal(self, caplog):
         text = self._run(_gateway(error=OSError('no route')), caplog)
         assert 'refused' not in text
-        assert 'add_authorized_client: the gateway did not confirm the request' in text
+        assert 'remove_authorized_client: the gateway did not confirm the request' in text
 
     def test_key_fault_is_not_a_refusal(self, caplog):
         text = self._run(_gateway(_fault(combined_pb2.MESSAGEFAULT_ERROR_UNKNOWN_KEY_ID)), caplog)
