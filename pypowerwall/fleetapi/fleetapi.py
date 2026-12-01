@@ -537,8 +537,9 @@ class FleetAPI:
                 # this - it would otherwise wait on itself. Forced reads
                 # (re-reads after a write) skip it too and send their own
                 # request, so they never share a fetch that started before
-                # the write.
-                if not recursive and not force:
+                # the write. So do calls with their own timeout: a shared
+                # fetch would run on the leader's timeout, not theirs.
+                if not recursive and not force and timeout is None:
                     joined = None
                     cached = None
                     in_backoff = False
@@ -578,7 +579,7 @@ class FleetAPI:
                         # GET, a 401 token refresh, and the retry GET. Each
                         # can take two timeouts (HTTP/2, then the HTTP/1.1
                         # fallback in _http2_request).
-                        wait_limit = 2 * REFRESH_TIMEOUT + 4 * max(request_timeout, 1)
+                        wait_limit = 2 * REFRESH_TIMEOUT + 4 * max(self.timeout, 1)
                         if not joined.event.wait(timeout=wait_limit):
                             log.warning("FleetAPI coalesced fetch of %s timed out "
                                         "waiting for the in-flight request", api)

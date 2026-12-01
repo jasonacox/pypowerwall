@@ -93,3 +93,19 @@ def test_fleetapi_timeout_survives_the_token_refresh_retry(tmp_path):
             patch.object(fleet, 'new_token'):
         assert fleet.get_calendar_history(kind="energy", timeout=20) == {"n": 1}
     assert [c.kwargs['timeout'] for c in req.call_args_list] == [20, 20]
+
+
+def test_fleetapi_own_timeout_never_joins_a_shared_fetch(tmp_path):
+    """A call with its own timeout must not wait on a default-timeout fetch of
+    the same URL already in flight: that request would time out at 5 s."""
+    fleet = _fleet(tmp_path)
+    api = "api/1/energy_sites/SITE123/calendar_history?kind=energy&"
+    leader = fleetapi_module._InflightRequest()
+    fleet._inflight[api] = leader  # a default-timeout fetch of the same URL
+    # bound a wrong join to ~4 s instead of the real wait limit
+    with patch.object(fleetapi_module, 'REFRESH_TIMEOUT', 0), \
+            patch.object(fleetapi_module, '_http2_request',
+                         return_value=_ok({"response": {"n": 1}})) as req:
+        assert fleet.get_calendar_history(kind="energy", timeout=20) == {"n": 1}
+    assert req.call_args.kwargs['timeout'] == 20
+    assert fleet._inflight.get(api) is leader  # left alone for its own followers
