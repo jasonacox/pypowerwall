@@ -1,8 +1,11 @@
 # RELEASE NOTES
 
-## Unreleased
+## v0.26.1 - Cloud Calendar History Timeout
 
-* feat(cloud, fleetapi): `get_calendar_history()` takes an optional `timeout` (seconds) for that one request, in Cloud mode (`PyPowerwallCloud`) and FleetAPI (`FleetAPI`, also `get_history()`). A large `duration="lifetime"` history can take longer than the connection's 5 s default, and the caller no longer needs a second Tesla login with a longer timeout. The default is unchanged (pypowerwall-server#209).
+A large Cloud history request can now get its own timeout, so pypowerwall-server's opt-in cloud lifetime energy can use the existing Tesla connection instead of a second login. Thanks @erikgieseler for the server work that called for it (pypowerwall-server#209)!
+
+* feat(cloud, fleetapi): `get_calendar_history()` takes an optional `timeout` (seconds) for that one request, in Cloud mode (`PyPowerwallCloud`) and FleetAPI (`FleetAPI`, also `get_history()`). A large `duration="lifetime"` history can take longer than the connection's 5 s default, and the caller no longer needs a second Tesla login with a longer timeout. The default is unchanged (#484, pypowerwall-server#209).
+* Library version bumped to `0.26.1`
 
 ## v0.26.0 - Gateway Network Status and Cloud Calendar History
 
