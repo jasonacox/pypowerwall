@@ -733,7 +733,7 @@ class PyPowerwallCloud(PyPowerwallBase):
         return response
 
     def get_calendar_history(self, kind=None, duration=None, time_zone=None,
-                             start=None, end=None) -> Optional[dict]:
+                             start=None, end=None, timeout=None) -> Optional[dict]:
         """
         Get site history from Tesla Cloud (``calendar_history``)
 
@@ -747,6 +747,8 @@ class PyPowerwallCloud(PyPowerwallBase):
             duration - day, week, month, year or lifetime
             time_zone - e.g. America/Los_Angeles
             start, end - RFC3339 strings (2024-05-01T00:00:00-07:00) or datetimes
+            timeout - seconds for this request (default: the connection's
+                   timeout), e.g. for a large ``lifetime`` history
 
         Returns:
             Tesla's ``response`` object, or None if not connected or the
@@ -760,10 +762,13 @@ class PyPowerwallCloud(PyPowerwallBase):
         params = {key: (value.isoformat() if hasattr(value, "isoformat") else value)
                   for key, value in params.items() if value is not None}
         name = "CALENDAR_HISTORY_DATA"
+        wait = self.timeout if timeout is None else timeout
+        if timeout is not None:
+            params["request_timeout"] = timeout
         # Same per-name lock as _site_api, so only one request is in flight
         with self._api_locks_guard:
             lock = self._api_locks.setdefault(name, threading.Lock())
-        if not lock.acquire(timeout=self.timeout):
+        if not lock.acquire(timeout=wait):
             log.debug(f" -- cloud: Timeout waiting for {name} (unable to acquire lock)")
             return None
         try:

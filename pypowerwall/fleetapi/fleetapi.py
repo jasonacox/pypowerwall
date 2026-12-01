@@ -491,8 +491,11 @@ class FleetAPI:
             self.refresh_lock.release()
 
     # Poll FleetAPI
-    def poll(self, api="api/1/products", action="GET", data=None, recursive=False, force=False):
+    def poll(self, api="api/1/products", action="GET", data=None, recursive=False, force=False,
+             timeout=None):
         url = f"{self.AUDIENCE}/{api}"
+        # Per-call override of the connection timeout (e.g. a large history)
+        request_timeout = self.timeout if timeout is None else timeout
         headers = {
             "Content-Type": "application/json",
             "Authorization": "Bearer " + self.access_token
@@ -505,7 +508,7 @@ class FleetAPI:
                 # Check for timeout exception
                 try:
                     response = _http2_request('POST', url, headers=headers,
-                                             data=json.dumps(data), timeout=self.timeout)
+                                             data=json.dumps(data), timeout=request_timeout)
                 except requests.exceptions.Timeout:
                     log.error(f"Timeout error posting to {url}")
                     return None
@@ -534,8 +537,9 @@ class FleetAPI:
                 # this - it would otherwise wait on itself. Forced reads
                 # (re-reads after a write) skip it too and send their own
                 # request, so they never share a fetch that started before
-                # the write.
-                if not recursive and not force:
+                # the write. So do calls with their own timeout: a shared
+                # fetch would run on the leader's timeout, not theirs.
+                if not recursive and not force and timeout is None:
                     joined = None
                     cached = None
                     in_backoff = False
@@ -582,7 +586,7 @@ class FleetAPI:
                         return joined.result
                 log.debug(f"GET: {url}")
                 try:
-                    response = _http2_request('GET', url, headers=headers, timeout=self.timeout)
+                    response = _http2_request('GET', url, headers=headers, timeout=request_timeout)
                 except requests.exceptions.Timeout:
                     log.error(f"Timeout error polling {url}")
                     return None
@@ -594,7 +598,7 @@ class FleetAPI:
             elif response.status_code == 401 and not recursive:
                 # Token expired, refresh token and try again
                 self.new_token()
-                data = self.poll(api, action, data, True)
+                data = self.poll(api, action, data, True, timeout=timeout)
             elif response.status_code == 401:
                 log.error("Token expired, refresh token failed")
                 data = None
@@ -878,7 +882,7 @@ class FleetAPI:
         return self.keyval(payload, "response")
 
     def get_calendar_history(self, kind=None, duration=None, time_zone=None, 
-                             start=None, end=None):
+                             start=None, end=None, timeout=None):
         """ Get energy history 
         kind: power, soe, energy, backup, self_consumption, 
               time_of_use_energy, savings
@@ -886,18 +890,20 @@ class FleetAPI:
         time_zone: America/Los_Angeles
         start: 2024-05-01T00:00:00-07:00 (RFC3339 format)
         end: 2024-05-01T23:59:59-07:00
+        timeout: seconds for this request (default: the connection's timeout)
         """
         return self.get_history(kind, duration, time_zone, 
-                                start, end, "calendar_history")
+                                start, end, "calendar_history", timeout=timeout)
     
     def get_history(self, kind=None, duration=None, time_zone=None, 
-                    start=None, end=None, history="history"):
+                    start=None, end=None, history="history", timeout=None):
         """ Get energy history 
         kind: power, energy, backup, self_consumption
         duration: day, week, month, year, lifetime
         time_zone: America/Los_Angeles
         start: 2024-05-01T00:00:00-07:00 (RFC3339 format) or datetime object
         end: 2024-05-01T23:59:59-07:00 (RFC3339 format) or datetime object
+        timeout: seconds for this request (default: the connection's timeout)
         """
         if not self.site_id:
             return None
@@ -911,7 +917,8 @@ class FleetAPI:
         arg_time_zone = f"time_zone={time_zone}" if time_zone else ""
         arg_start = f"start_date={start}&" if start else ""
         arg_end = f"end_date={end}&" if end else ""
-        h = self.poll(f"api/1/energy_sites/{self.site_id}/{history}?{arg_kind}{arg_duration}{arg_time_zone}{arg_start}{arg_end}")
+        h = self.poll(f"api/1/energy_sites/{self.site_id}/{history}?{arg_kind}{arg_duration}{arg_time_zone}{arg_start}{arg_end}",
+                      timeout=timeout)
         return self.keyval(h, "response")
 
     def get_grid_charging(self, force=False):
