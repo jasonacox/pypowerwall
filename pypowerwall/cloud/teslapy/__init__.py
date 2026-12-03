@@ -597,10 +597,11 @@ class Tesla(OAuth2Session):
                 logger.debug('Cached SSO token expires at %s',
                              time.ctime(self.expires_at))
 
-    def api(self, name, path_vars=None, **kwargs):
+    def api(self, name, path_vars=None, *, request_timeout=None, **kwargs):
         """ Convenience method to perform API request for given endpoint name,
         with keyword arguments as parameters. Substitutes path variables in URI
-        using path_vars. Raises ValueError.
+        using path_vars. request_timeout overrides the session timeout for this
+        request only. Raises ValueError.
 
         Return type: JsonDict or String
         """
@@ -629,9 +630,10 @@ class Tesla(OAuth2Session):
         # Perform request using given keyword arguments as parameters
         arg_name = 'params' if endpoint['TYPE'] == 'GET' else 'json'
         serialize = endpoint.get('CONTENT') != 'HTML' and name != 'STATUS'
+        extra = {} if request_timeout is None else {'timeout': request_timeout}
         return self.request(endpoint['TYPE'], uri, serialize,
                             withhold_token=not endpoint['AUTH'],
-                            **{arg_name: kwargs})
+                            **{arg_name: kwargs}, **extra)
 
     def vehicle_list(self):
         """ Returns a list of `Vehicle` objects """

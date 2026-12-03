@@ -4,6 +4,13 @@
 
 * feat(tedapi): new `Powerwall.authorized_clients()` (and `TEDAPI.get_authorized_clients()`) lists the keys paired with the gateway and their state, marking the key the v1r connection signs with (`details=True` adds descriptions and public keys). `remove_authorized_client()` removes a listed key over signed v1r, except the connection's own key unless `allow_current_key=True`. CLI: `python -m pypowerwall tedapi -clients [-details]` and `-remove_client KEY [-yes]`. Thanks @cnapagoda (#483).
 
+## v0.27.0 - Cloud Calendar History Timeout
+
+A large Cloud history request can now get its own timeout, so pypowerwall-server's opt-in cloud lifetime energy can use the existing Tesla connection instead of a second login. Thanks @erikgieseler for the server work that called for it (pypowerwall-server#209)! (Minor bump: new optional parameter.)
+
+* feat(cloud, fleetapi): `get_calendar_history()` takes an optional `timeout` (seconds) for that one request, in Cloud mode (`PyPowerwallCloud`) and FleetAPI (`FleetAPI`, also `get_history()`). A large `duration="lifetime"` history can take longer than the connection's 5 s default, and the caller no longer needs a second Tesla login with a longer timeout. The default is unchanged (#484, pypowerwall-server#209).
+* Library version bumped to `0.27.0`
+
 ## v0.26.0 - Gateway Network Status and Cloud Calendar History
 
 See whether your gateway is on Wi-Fi, Ethernet or cellular, and how strong the link is, with the new `network_status()` from @cnapagoda in their first contribution. Cloud mode gains a public `get_calendar_history()`. Thank you @cnapagoda, @erikgieseler for the Powerwall 2 tests, @wit3 and @JEMcats for the docs fixes, and @jasonacox-sam for the reviews! (Minor bump: new public methods.)

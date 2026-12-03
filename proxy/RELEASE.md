@@ -1,5 +1,9 @@
 ## pyPowerwall Proxy Release Notes
 
+### Proxy t117 (1 Dec 2026)
+
+* Upgraded to pyPowerwall v0.27.0 - see the library release notes. No proxy-visible changes: the new `get_calendar_history()` timeout is library API only.
+
 ### Proxy t116 (28 Nov 2026)
 
 * Upgraded to pyPowerwall v0.26.0 - see the library release notes. Proxy-visible changes, in v1r mode only:
