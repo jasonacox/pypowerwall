@@ -313,7 +313,7 @@ The battery dispatch protobuf schema is documented by
 The gateway's authorized clients are the public keys (Tesla app, vehicles, v1r
 clients such as pypowerwall) that may send it signed commands. Validated on
 Powerwall 3 (firmware 26.34.3): the list over Gateway Wi-Fi and v1r, removal
-over v1r.
+over v1r. Powerwall 2 (firmware 26.42.0): list and removal.
 
 - `authorized_clients(jsonformat=False, details=False, force=False)` → dict/str/None
   Read-only, in any TEDAPI mode (Gateway Wi-Fi or v1r). Returns

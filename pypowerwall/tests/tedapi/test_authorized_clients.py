@@ -444,6 +444,25 @@ def test_remove_drops_the_cached_list():
     assert 'authorized_clients' not in api.pwcache
 
 
+def test_remove_never_matches_a_cached_list(caplog):
+    """A held API lock makes the getter serve its cache; the lookup drops the
+    cache first, so nothing is matched and nothing is sent."""
+    api = _removing(_make_api(v1r=True))
+    api.timeout = 0.05
+    with _listed(api) as post:
+        assert api.get_authorized_clients() is not None        # the list is cached
+        post.reset_mock()
+        lock = api._api_lock(TEDAPI.get_authorized_clients.__wrapped__)
+        with lock:                                              # another read is stalled
+            assert api.get_authorized_clients(force=True) is not None   # ordinary reads keep the cache
+            assert api.remove_authorized_client(OTHER_DER) is False
+            assert api.find_authorized_client(OTHER_DER) is None
+        post.assert_not_called()
+    api.v1r_transport.post_v1r.assert_not_called()
+    assert 'no recent cached data' in caplog.text
+    assert 'could not read the list to find the client' in caplog.text
+
+
 def test_remove_needs_v1r_and_reports_errors(caplog):
     api = _make_api()
     with patch.object(api, '_post_tedapi') as post:

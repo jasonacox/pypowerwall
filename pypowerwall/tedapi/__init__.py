@@ -1451,7 +1451,9 @@ class TEDAPI:
         Returns:
             The client as in get_authorized_clients(details=True), or None
             (logged) when the list can't be read or not exactly one listed
-            client matches.
+            client matches. A cached list is never used: if the read can't
+            be made (also when another read holds the API lock), the result
+            is None.
 
         Raises:
             ValueError: ``public_key`` is empty or not a key in one of those
@@ -1469,7 +1471,11 @@ class TEDAPI:
 
             def matches(client):
                 return bool(client.get('public_key')) and same_key(base64.b64decode(client['public_key']), forms)
-        # A fresh list through the getter, so the read takes its API lock.
+        # A fresh list through the getter, so the read takes its API lock. The
+        # cached list is dropped first: when the lock times out the getter
+        # serves the cache, and a removal must not match against an old list.
+        self.pwcache.pop('authorized_clients', None)
+        self.pwcachetime.pop('authorized_clients', None)
         listing = self.get_authorized_clients(force=True, details=True)
         if listing is None:
             log.error('Authorized clients: could not read the list to find the client')
