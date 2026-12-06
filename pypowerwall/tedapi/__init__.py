@@ -456,6 +456,9 @@ class TEDAPI:
         self.lan_recover_after = 0  # timestamp after which to retry LAN
         self.lan_last_success = 0   # timestamp of last successful LAN call
         self._lan_lock = threading.Lock()
+        # Per thread: the signed v1r transport that carried the last
+        # _post_tedapi() read, or None. See _read_request_fault_name().
+        self._read_local = threading.local()
         # Single-flight connect(): getters run under different per-method locks,
         # so several can find no DIN and call connect() at once. _connect_guard
         # guards the _connecting claim only (never held across the connect).
@@ -2467,12 +2470,11 @@ class TEDAPI:
 
     def _read_request_fault_name(self) -> Optional[str]:
         """Request-level fault name for this thread's last _post_tedapi() read,
-        from the v1r transport that carried it (LAN, or signed Wi-Fi v1r after
-        a failover), or None. None after a failover to legacy Wi-Fi TEDAPI,
-        which has no request faults: the LAN transport's fault is stale."""
-        if not self.v1r or (self.lan_failed and not self._wifi_v1r_requested()):
-            return None
-        return self._request_fault_name(self._v1r_read_transport())
+        from the signed v1r transport that carried it (LAN, or signed Wi-Fi v1r
+        after a failover), or None, e.g. over legacy Wi-Fi TEDAPI, which has no
+        request faults. It uses the transport _post_tedapi() recorded, not the
+        failover state, which that read (or another thread) may have changed."""
+        return self._request_fault_name(getattr(self._read_local, 'transport', None))
 
     def _v1r_request_refused(self) -> bool:
         """Whether the last LAN v1r request on this thread got a request-level
@@ -2854,6 +2856,8 @@ class TEDAPI:
                     backoff = self._lan_probe_failed()
                     log.warning("v1r: LAN still unreachable, next retry in %.0fs", backoff)
 
+            # Set below only when a signed transport carries this read.
+            self._read_local.transport = None
             # ── LAN failed → one selected WiFi transport ─────────────────────
             if self.lan_failed:
                 if self.wifi_v1r_fallback:
@@ -2862,8 +2866,10 @@ class TEDAPI:
                     # a LAN recovery mid-call can't reach legacy WiFi. A
                     # failed request returns None; it must not retry legacy WiFi.
                     log.debug("v1r: LAN down — routing primary query via signed WiFi v1r")
+                    transport = self._v1r_read_transport()
+                    self._read_local.transport = transport
                     return self._v1r_call(
-                        self._v1r_read_transport(), "post_v1r",
+                        transport, "post_v1r",
                         self._envelope_bytes(pb_bytes), self.din,
                     )
                 if self.wifi_session:
@@ -2900,6 +2906,7 @@ class TEDAPI:
             # Always sign with leader DIN (self.din) — the RSA key is registered
             # on the leader only. The follower DIN is in the envelope's recipient
             # field for routing, but TLV personalization must match the leader.
+            self._read_local.transport = self.v1r_transport
             inner = self.v1r_transport.post_v1r(envelope_bytes, self.din)
             if inner is not None:
                 self._lan_record(True)

@@ -342,9 +342,11 @@ class _StubV1r:
     def __init__(self, fault=None):
         self.fault = fault
         self.posts = 0
+        self.on_post = lambda: None  # test hook, runs during the request
 
     def post_v1r(self, *_args):  # answers nothing (returns None)
         self.posts += 1
+        self.on_post()
 
     def request_fault(self):
         return self.fault
@@ -411,12 +413,45 @@ def test_stale_lan_refusal_after_legacy_wifi_failover_adds_no_hint(caplog):
     """Without the opt-in route, a failed LAN sends the request over legacy
     Wi-Fi TEDAPI, which has no request faults: a refusal the LAN transport
     recorded earlier is not this request's."""
-    api = _v1r_api(lan_fault=TIMEOUT, lan_failed=True)
+    api = _v1r_api(lan_fault=TIMEOUT)
+    with caplog.at_level(logging.ERROR):
+        assert api.get_network_status() is None  # refused over the LAN
+    assert POWERWALL2_HINT in caplog.text
+    caplog.clear()
+    api.lan_failed = True
+    api.lan_recover_after = float('inf')
     with caplog.at_level(logging.ERROR), \
          patch.object(api, '_post_tedapi_wifi', return_value=None) as wifi_post:
         assert api.get_network_status() is None
     wifi_post.assert_called_once()
-    assert api.v1r_transport.posts == 0
+    assert api.v1r_transport.posts == 1
+    assert POWERWALL2_HINT not in caplog.text
+
+
+def test_stale_wifi_refusal_when_this_read_trips_the_failover_adds_no_hint(caplog):
+    """The LAN read that trips the failover sets lan_failed before returning.
+    It went over the LAN, so the signed Wi-Fi transport's fault from an
+    earlier failover is not this request's."""
+    api = _v1r_api(wifi_v1r=True, wifi_fault=TIMEOUT)
+    api.lan_fail_count = api.LAN_TRIP_AFTER - 1
+    with caplog.at_level(logging.ERROR):
+        assert api.get_network_status() is None
+    assert api.lan_failed
+    assert api.v1r_transport.posts == 1
+    assert POWERWALL2_HINT not in caplog.text
+
+
+def test_stale_lan_refusal_when_lan_recovers_mid_read_adds_no_hint(caplog):
+    """Another thread can close the failover while this read is on signed
+    Wi-Fi v1r: the LAN transport's earlier fault is not this request's."""
+    api = _v1r_api(lan_fault=TIMEOUT, lan_failed=True, wifi_v1r=True)
+
+    def lan_recovers():
+        api.lan_failed = False
+    api.wifi_v1r_transport.on_post = lan_recovers
+    with caplog.at_level(logging.ERROR):
+        assert api.get_network_status() is None
+    assert api.wifi_v1r_transport.posts == 1
     assert POWERWALL2_HINT not in caplog.text
 
 
@@ -430,14 +465,16 @@ def test_no_answer_on_other_transports_adds_no_v1r_hint(caplog):
 
 
 def test_read_request_fault_name():
-    """The name comes from the transport the read used; an unknown fault number
-    is still reported, and a transport without request_fault() gives None."""
+    """The name comes from the transport this thread's last read used; an
+    unknown fault number is still reported, and a transport without
+    request_fault() gives None."""
     api = _v1r_api(lan_fault=TIMEOUT)
+    assert api._read_request_fault_name() is None  # no read on this thread yet
+    api.get_network_status()
     assert api._read_request_fault_name() == 'MESSAGEFAULT_ERROR_TIMEOUT'
     api.v1r_transport.fault = 999
     assert api._read_request_fault_name() == 'fault 999'
-    api.v1r_transport = object()
-    assert api._read_request_fault_name() is None
+    assert TEDAPI._request_fault_name(object()) is None
 
 
 def test_not_connected_returns_none():
