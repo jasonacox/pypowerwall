@@ -585,8 +585,8 @@ def _refusing(api, fault=TIMEOUT):
 
 def test_refused_list_over_v1r_is_named(caplog):
     api = _refusing(_make_api(v1r=True))
-    with patch.object(api, '_post_tedapi', return_value=None):
-        assert api.get_authorized_clients() is None
+    assert api.get_authorized_clients() is None
+    api.v1r_transport.post_v1r.assert_called_once()
     assert 'Authorized clients: the gateway refused the request over v1r (MESSAGEFAULT_ERROR_TIMEOUT)' in caplog.text
 
 
@@ -597,11 +597,14 @@ def test_refused_list_over_signed_wifi_v1r_is_named(caplog):
     api.failover = True
     api.wifi_v1r_fallback = True
     api.lan_failed = True
+    api.lan_recover_after = float('inf')  # no LAN recovery probe
     wifi = TEDAPIv1r.__new__(TEDAPIv1r)
+    wifi.post_v1r = MagicMock(return_value=None)
     wifi._set_request_fault(TIMEOUT)
     api.wifi_v1r_transport = wifi
-    with patch.object(api, '_post_tedapi', return_value=None):
-        assert api.get_authorized_clients() is None
+    assert api.get_authorized_clients() is None
+    wifi.post_v1r.assert_called_once()
+    api.v1r_transport.post_v1r.assert_not_called()
     assert 'Authorized clients: the gateway refused the request over v1r (MESSAGEFAULT_ERROR_TIMEOUT)' in caplog.text
 
 
