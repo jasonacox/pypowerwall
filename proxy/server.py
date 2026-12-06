@@ -174,7 +174,7 @@ from pypowerwall.fleetapi.exceptions import (
     PyPowerwallFleetAPIInvalidPayload,
 )
 
-BUILD = "t117"
+BUILD = "t118"
 ALLOWLIST = [
     "/api/status",
     "/api/site_info/site_name",

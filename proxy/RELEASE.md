@@ -1,5 +1,9 @@
 ## pyPowerwall Proxy Release Notes
 
+### Proxy t118 (6 Dec 2026)
+
+* Upgraded to pyPowerwall v0.28.0 - see the library release notes. No proxy-visible changes: the new authorized clients methods and the network status diagnostics fix are library API only.
+
 ### Proxy t117 (1 Dec 2026)
 
 * Upgraded to pyPowerwall v0.27.0 - see the library release notes. No proxy-visible changes: the new `get_calendar_history()` timeout is library API only.
