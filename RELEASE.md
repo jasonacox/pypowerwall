@@ -1,5 +1,9 @@
 # RELEASE NOTES
 
+## Unreleased
+
+* feat(tedapi): new `Powerwall.authorized_clients()` (and `TEDAPI.get_authorized_clients()`) lists the keys paired with the gateway and their state, marking the key the v1r connection signs with (`details=True` adds descriptions and public keys). `remove_authorized_client()` removes a listed key over signed v1r, except the connection's own key unless `allow_current_key=True`. CLI: `python -m pypowerwall tedapi -clients [-details]` and `-remove_client KEY [-yes]`. Thanks @cnapagoda, and @erikgieseler for the Powerwall 2 list and removal tests (#483).
+
 ## v0.27.0 - Cloud Calendar History Timeout
 
 A large Cloud history request can now get its own timeout, so pypowerwall-server's opt-in cloud lifetime energy can use the existing Tesla connection instead of a second login. Thanks @erikgieseler for the server work that called for it (pypowerwall-server#209)! (Minor bump: new optional parameter.)

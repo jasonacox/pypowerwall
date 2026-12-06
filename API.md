@@ -308,6 +308,32 @@ with grid charging disabled, and the reserve and export behavior on Powerwall
 The battery dispatch protobuf schema is documented by
 [Teslemetry/tesla-protocol](https://github.com/Teslemetry/tesla-protocol).
 
+### Authorized Clients
+
+The gateway's authorized clients are the public keys (Tesla app, vehicles, v1r
+clients such as pypowerwall) that may send it signed commands. Validated on
+Powerwall 3 (firmware 26.34.3): the list over Gateway Wi-Fi and v1r, removal
+over v1r. Powerwall 2 (firmware 26.42.0): list and removal.
+
+- `authorized_clients(jsonformat=False, details=False, force=False)` → dict/str/None
+  Read-only, in any TEDAPI mode (Gateway Wi-Fi or v1r). Returns
+  `{"clients": [...], "enable_line_switch_off": bool}`. Each client has
+  `fingerprint` (SHA-256 of the DER public key, as printed by the register
+  tool), `type`, `key_type`, `roles`, `state` (`PENDING_VERIFICATION`,
+  `PENDING_VERIFICATION_TIMEOUT`, `VERIFIED`, `REMOVED`), `verification`,
+  `added_time` (ISO 8601), `authorized_by` (fingerprint of the key that
+  authorized it, or `None`) and `current_key` (`True` for the key this v1r
+  connection signs with; `None` outside v1r). `details=True` adds
+  `description`, `identifier` and the base64 `public_key`.
+
+- `remove_authorized_client(public_key, allow_current_key=False)` → bool
+  v1r only. `public_key` is a fingerprint prefix (8+ hex characters), or the
+  key as the listed base64 `public_key`, PEM, DER or base64 DER. It is looked
+  up in a fresh read of the list, and nothing is sent unless exactly one client
+  matches; the gateway is then sent that client's key as listed. Removing the
+  key this connection signs with is refused unless `allow_current_key=True`.
+  Raises `ValueError` for a key that can't be decoded; nothing is sent.
+
 ### Backup Events (v1r mode only)
 
 - `schedule_max_backup(duration_seconds=7200)` → dict/None
