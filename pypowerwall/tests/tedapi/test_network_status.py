@@ -332,50 +332,112 @@ def test_failures_are_not_cached():
 
 
 POWERWALL2_HINT = 'a Powerwall 2 does not answer it over v1r'
+TIMEOUT = combined_pb2.MESSAGEFAULT_ERROR_TIMEOUT
+
+
+class _StubV1r:
+    """A signed-v1r transport that answers no request, recording ``fault`` as
+    its last request-level fault (like TEDAPIv1r.request_fault())."""
+
+    def __init__(self, fault=None):
+        self.fault = fault
+        self.posts = 0
+
+    def post_v1r(self, *_args):  # answers nothing (returns None)
+        self.posts += 1
+
+    def request_fault(self):
+        return self.fault
+
+
+def _v1r_api(lan_fault=None, lan_failed=False, wifi_v1r=False, wifi_fault=None):
+    """A v1r TEDAPI whose reads go through the real _post_tedapi routing to
+    stub transports. With ``lan_failed`` the recovery probe isn't due yet."""
+    api = _make_api(v1r=True)
+    api.v1r_transport = _StubV1r(lan_fault)
+    api.failover = True
+    if lan_failed:
+        api.lan_failed = True
+        api.lan_recover_after = float('inf')
+    if wifi_v1r:
+        api.wifi_v1r_fallback = True
+        api.wifi_v1r_transport = _StubV1r(wifi_fault)
+    else:
+        api.wifi_session = object()
+    return api
 
 
 def test_refused_over_v1r_is_explained(caplog):
     """A Powerwall 2 answers a timeout fault over v1r, which the transport only
     logs at debug level: the getter says why it returns None."""
-    api = _make_api(v1r=True)
-    with caplog.at_level(logging.ERROR), \
-         patch.object(api, '_post_tedapi', return_value=None), \
-         patch.object(api, '_v1r_request_refused', return_value=True):
+    api = _v1r_api(lan_fault=TIMEOUT)
+    with caplog.at_level(logging.ERROR):
         assert api.get_network_status() is None
+    assert api.v1r_transport.posts == 1
     assert 'the gateway refused this request over v1r' in caplog.text
     assert POWERWALL2_HINT in caplog.text
+
+
+def test_refused_over_signed_wifi_v1r_is_explained(caplog):
+    """After a failover to the opt-in signed Wi-Fi v1r route, the refusal comes
+    from that transport, not the LAN one."""
+    api = _v1r_api(lan_failed=True, wifi_v1r=True, wifi_fault=TIMEOUT)
+    with caplog.at_level(logging.ERROR):
+        assert api.get_network_status() is None
+    assert api.wifi_v1r_transport.posts == 1
+    assert api.v1r_transport.posts == 0
+    assert POWERWALL2_HINT in caplog.text
+
+
+def test_stale_lan_refusal_after_signed_wifi_failover_adds_no_hint(caplog):
+    """A refusal the LAN transport recorded before the failover is not the
+    signed Wi-Fi v1r request's."""
+    api = _v1r_api(lan_fault=TIMEOUT, lan_failed=True, wifi_v1r=True)
+    with caplog.at_level(logging.ERROR):
+        assert api.get_network_status() is None
+    assert POWERWALL2_HINT not in caplog.text
 
 
 def test_no_answer_over_v1r_adds_no_powerwall2_hint(caplog):
     """No answer without a refusal (a LAN outage, a key problem) is logged by
     the transport; the Powerwall 2 hint would point the wrong way."""
-    api = _make_api(v1r=True)
-    with caplog.at_level(logging.ERROR), \
-         patch.object(api, '_post_tedapi', return_value=None), \
-         patch.object(api, '_v1r_request_refused', return_value=False):
+    api = _v1r_api()
+    with caplog.at_level(logging.ERROR):
         assert api.get_network_status() is None
     assert POWERWALL2_HINT not in caplog.text
 
 
-def test_refusal_from_before_the_failover_adds_no_hint(caplog):
-    """With the LAN failed the request goes over Wi-Fi: a refusal the LAN
-    transport recorded earlier is not this request's."""
-    api = _make_api(v1r=True)
-    api.lan_failed = True
+def test_stale_lan_refusal_after_legacy_wifi_failover_adds_no_hint(caplog):
+    """Without the opt-in route, a failed LAN sends the request over legacy
+    Wi-Fi TEDAPI, which has no request faults: a refusal the LAN transport
+    recorded earlier is not this request's."""
+    api = _v1r_api(lan_fault=TIMEOUT, lan_failed=True)
     with caplog.at_level(logging.ERROR), \
-         patch.object(api, '_post_tedapi', return_value=None), \
-         patch.object(api, '_v1r_request_refused', return_value=True):
+         patch.object(api, '_post_tedapi_wifi', return_value=None) as wifi_post:
         assert api.get_network_status() is None
+    wifi_post.assert_called_once()
+    assert api.v1r_transport.posts == 0
     assert POWERWALL2_HINT not in caplog.text
 
 
 def test_no_answer_on_other_transports_adds_no_v1r_hint(caplog):
     api = _make_api()
+    api.v1r_transport = _StubV1r(TIMEOUT)
     with caplog.at_level(logging.ERROR), \
-         patch.object(api, '_post_tedapi', return_value=None), \
-         patch.object(api, '_v1r_request_refused', return_value=True):
+         patch.object(api, '_post_tedapi', return_value=None):
         assert api.get_network_status() is None
     assert POWERWALL2_HINT not in caplog.text
+
+
+def test_read_request_fault_name():
+    """The name comes from the transport the read used; an unknown fault number
+    is still reported, and a transport without request_fault() gives None."""
+    api = _v1r_api(lan_fault=TIMEOUT)
+    assert api._read_request_fault_name() == 'MESSAGEFAULT_ERROR_TIMEOUT'
+    api.v1r_transport.fault = 999
+    assert api._read_request_fault_name() == 'fault 999'
+    api.v1r_transport = object()
+    assert api._read_request_fault_name() is None
 
 
 def test_not_connected_returns_none():

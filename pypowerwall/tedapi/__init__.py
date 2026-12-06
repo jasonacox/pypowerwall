@@ -1338,13 +1338,8 @@ class TEDAPI:
         if response is None:
             # Only when the gateway answered and refused the request (the v1r
             # transport logs a timeout fault at debug level only). A LAN outage
-            # or a key problem is logged by the transport. The fault comes from
-            # the transport the read used: the LAN, or signed Wi-Fi v1r after a
-            # failover. Legacy Wi-Fi TEDAPI has none, and the LAN transport's
-            # fault is then from an earlier request.
-            fault = None
-            if self.v1r and (not self.lan_failed or self._wifi_v1r_requested()):
-                fault = self._request_fault_name(self._v1r_read_transport())
+            # or a key problem is logged by the transport.
+            fault = self._read_request_fault_name()
             if fault:
                 log.error('Authorized clients: the gateway refused the request over v1r (%s)', fault)
             return None
@@ -1616,10 +1611,8 @@ class TEDAPI:
             # Only when the gateway answered and refused the request: the v1r
             # transport logs that timeout fault at debug level only, so say why
             # the result is None. A LAN outage or a key problem is logged by the
-            # transport, and the hint would point the wrong way there. With the
-            # LAN failed the request went over Wi-Fi, so the LAN transport's
-            # fault is from an earlier request.
-            if self.v1r and not self.lan_failed and self._v1r_request_refused():
+            # transport, and the hint would point the wrong way there.
+            if self._read_request_fault_name():
                 log.error('Network status: the gateway refused this request over v1r (a Powerwall 2 '
                           'does not answer it over v1r; use Gateway Wi-Fi TEDAPI there)')
             return None
@@ -2471,6 +2464,15 @@ class TEDAPI:
         """Seconds until the next LAN recovery probe after ``fail_count``
         consecutive LAN failures: 60 * 2**n, capped at 7680s (~2h)."""
         return min(60 * (2 ** fail_count), 7680)
+
+    def _read_request_fault_name(self) -> Optional[str]:
+        """Request-level fault name for this thread's last _post_tedapi() read,
+        from the v1r transport that carried it (LAN, or signed Wi-Fi v1r after
+        a failover), or None. None after a failover to legacy Wi-Fi TEDAPI,
+        which has no request faults: the LAN transport's fault is stale."""
+        if not self.v1r or (self.lan_failed and not self._wifi_v1r_requested()):
+            return None
+        return self._request_fault_name(self._v1r_read_transport())
 
     def _v1r_request_refused(self) -> bool:
         """Whether the last LAN v1r request on this thread got a request-level
