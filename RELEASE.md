@@ -1,8 +1,11 @@
 # RELEASE NOTES
 
-## Unreleased
+## v0.28.0 - Gateway Authorized Clients
+
+See which keys are paired with your gateway (the Tesla app, vehicles, v1r clients like pypowerwall), and remove a stale one over signed v1r, with the new `authorized_clients()` and `remove_authorized_client()` from @cnapagoda. Thank you @cnapagoda for another careful contribution, @erikgieseler for the Powerwall 2 list and removal tests, and @jasonacox-sam for the reviews! (Minor bump: new public methods.)
 
 * feat(tedapi): new `Powerwall.authorized_clients()` (and `TEDAPI.get_authorized_clients()`) lists the keys paired with the gateway and their state, marking the key the v1r connection signs with (`details=True` adds descriptions and public keys). `remove_authorized_client()` removes a listed key over signed v1r, except the connection's own key unless `allow_current_key=True`. CLI: `python -m pypowerwall tedapi -clients [-details]` and `-remove_client KEY [-yes]`. Thanks @cnapagoda, and @erikgieseler for the Powerwall 2 list and removal tests (#483).
+* Library version bumped to `0.28.0`
 
 ## v0.27.0 - Cloud Calendar History Timeout
 
