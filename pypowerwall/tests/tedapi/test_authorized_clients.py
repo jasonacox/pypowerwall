@@ -590,6 +590,21 @@ def test_refused_list_over_v1r_is_named(caplog):
     assert 'Authorized clients: the gateway refused the request over v1r (MESSAGEFAULT_ERROR_TIMEOUT)' in caplog.text
 
 
+def test_refused_list_over_signed_wifi_v1r_is_named(caplog):
+    """After a failover to the opt-in signed Wi-Fi v1r route, the refusal is
+    read from that transport, not the LAN one."""
+    api = _make_api(v1r=True)
+    api.failover = True
+    api.wifi_v1r_fallback = True
+    api.lan_failed = True
+    wifi = TEDAPIv1r.__new__(TEDAPIv1r)
+    wifi._set_request_fault(TIMEOUT)
+    api.wifi_v1r_transport = wifi
+    with patch.object(api, '_post_tedapi', return_value=None):
+        assert api.get_authorized_clients() is None
+    assert 'Authorized clients: the gateway refused the request over v1r (MESSAGEFAULT_ERROR_TIMEOUT)' in caplog.text
+
+
 def test_list_failure_without_a_refusal_adds_nothing(caplog):
     """No answer without a refusal (a LAN outage, a key problem) is logged by
     the transport; with the LAN failed over, the request went over Wi-Fi and

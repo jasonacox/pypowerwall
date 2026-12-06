@@ -1338,10 +1338,13 @@ class TEDAPI:
         if response is None:
             # Only when the gateway answered and refused the request (the v1r
             # transport logs a timeout fault at debug level only). A LAN outage
-            # or a key problem is logged by the transport. With the LAN failed
-            # the request went over Wi-Fi, so the LAN transport's fault is from
-            # an earlier request.
-            fault = self._request_fault_name(self.v1r_transport) if self.v1r and not self.lan_failed else None
+            # or a key problem is logged by the transport. The fault comes from
+            # the transport the read used: the LAN, or signed Wi-Fi v1r after a
+            # failover. Legacy Wi-Fi TEDAPI has none, and the LAN transport's
+            # fault is then from an earlier request.
+            fault = None
+            if self.v1r and (not self.lan_failed or self._wifi_v1r_requested()):
+                fault = self._request_fault_name(self._v1r_read_transport())
             if fault:
                 log.error('Authorized clients: the gateway refused the request over v1r (%s)', fault)
             return None
