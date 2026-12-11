@@ -1,8 +1,11 @@
 # RELEASE NOTES
 
-## Unreleased
+## v0.28.1 - WiFi Path Probe in the Background
 
-* fix(tedapi): a v1r connect no longer waits for the WiFi follower path probe (`wifi_host`). The probe runs in the background, so an unreachable WiFi host can't hold up a working LAN connect; before, it blocked for up to twice the timeout, long enough for pypowerwall-server to mark the gateway failed and retry forever (jasonacox/pypowerwall-server#221). Follower queries still re-test the path with backoff.
+A v1r gateway whose WiFi host (`wifi_host`) doesn't answer now connects as soon as the LAN is up. Thank you @ChrisJ60 for the report and logs (jasonacox/pypowerwall-server#221), and @jasonacox-sam for the diagnosis! (Patch bump: bug fix only.)
+
+* fix(tedapi): a v1r connect no longer waits for the WiFi follower path probe (`wifi_host`). The probe runs in the background, so an unreachable WiFi host can't hold up a working LAN connect; before, it blocked for up to twice the timeout, long enough for pypowerwall-server to mark the gateway failed and retry forever (jasonacox/pypowerwall-server#221). Follower queries still re-test the path with backoff (#489).
+* Library version bumped to `0.28.1`
 
 ## v0.28.0 - Gateway Authorized Clients
 
