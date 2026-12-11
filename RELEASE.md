@@ -1,5 +1,9 @@
 # RELEASE NOTES
 
+## Unreleased
+
+* fix(tedapi): a v1r connect no longer waits for the WiFi follower path probe (`wifi_host`). The probe runs in the background, so an unreachable WiFi host can't hold up a working LAN connect; before, it blocked for up to twice the timeout, long enough for pypowerwall-server to mark the gateway failed and retry forever (jasonacox/pypowerwall-server#221). Follower queries still re-test the path with backoff.
+
 ## v0.28.0 - Gateway Authorized Clients
 
 See which keys are paired with your gateway (the Tesla app, vehicles, v1r clients like pypowerwall), and remove a stale one over signed v1r, with the new `authorized_clients()` and `remove_authorized_client()` from @cnapagoda. Thank you @cnapagoda for another careful contribution, @erikgieseler for the Powerwall 2 list and removal tests, and @jasonacox-sam for the reviews! (Minor bump: new public methods.)
