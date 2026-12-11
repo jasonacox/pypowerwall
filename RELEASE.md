@@ -1,5 +1,9 @@
 # RELEASE NOTES
 
+## Unreleased
+
+* ci: every GitHub Action moves to its current Node.js 24 major (`checkout` v7, `setup-python` v7, `upload-artifact` v7, `github-script` v9, the Pages actions and the Docker actions), so runs no longer warn that Node.js 20 actions are being forced onto Node.js 24. No workflow behavior changes.
+
 ## v0.28.1 - WiFi Path Probe in the Background
 
 A v1r gateway whose WiFi host (`wifi_host`) doesn't answer now connects as soon as the LAN is up. Thank you @ChrisJ60 for the report and logs (jasonacox/pypowerwall-server#221), and @jasonacox-sam for the diagnosis! (Patch bump: bug fix only.)
