@@ -212,6 +212,57 @@ class TestConnectV1rColdFailover:
         assert ted.lan_fail_count == 0
 
 
+class TestConnectV1rWifiProbe:
+    """A LAN connect never waits for the WiFi follower path probe
+    (jasonacox/pypowerwall-server#221)."""
+
+    @staticmethod
+    def _lan_tedapi(get):
+        ted = _make_tedapi()
+        mock_transport = MagicMock()
+        mock_transport.login.return_value = True
+        mock_transport.get_din.return_value = 'LAN_DIN'
+        mock_transport.get_config_v1r.return_value = {'vin': 'GW--123'}
+        ted.v1r_transport = mock_transport
+        ted.wifi_session = MagicMock()
+        ted.wifi_session.get.side_effect = get
+        ted.wifi_host = '192.168.91.1'
+        return ted
+
+    @staticmethod
+    def _join_probe():
+        for thread in threading.enumerate():
+            if thread.name == 'tedapi-wifi-probe':
+                thread.join(5)
+
+    def test_unreachable_wifi_does_not_hold_up_connect(self):
+        release, finished = threading.Event(), threading.Event()
+
+        def unreachable(*args, **kwargs):
+            release.wait(5)
+            finished.set()
+            raise TimeoutError('connect timeout')
+
+        ted = self._lan_tedapi(unreachable)
+        try:
+            assert ted._connect_v1r() == 'LAN_DIN'
+            assert not finished.is_set()  # connect returned mid-probe
+        finally:
+            release.set()
+            self._join_probe()
+        assert ted.wifi_available is False
+
+    def test_reachable_wifi_is_verified_in_background(self, caplog):
+        ted = self._lan_tedapi(lambda *args, **kwargs: _din_response())
+
+        with caplog.at_level(logging.INFO):
+            assert ted._connect_v1r() == 'LAN_DIN'
+            self._join_probe()
+
+        assert ted.wifi_available is True
+        assert any('WiFi follower path verified' in r.message for r in caplog.records)
+
+
 # ---------------------------------------------------------------------------
 # Tests: _post_tedapi() recovery probe over fallback
 # ---------------------------------------------------------------------------

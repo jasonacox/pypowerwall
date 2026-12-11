@@ -2062,7 +2062,11 @@ class TEDAPI:
         log.debug(f"WiFi fallback session initialized for {self.wifi_host}")
 
     def _test_wifi_path(self):
-        """Test WiFi TEDAPI connectivity by fetching DIN. Non-blocking."""
+        """Test WiFi TEDAPI connectivity by fetching DIN and set wifi_available.
+
+        Blocks for up to the WiFi session's timeout and retry when the host
+        doesn't answer, so connect runs it in a background thread.
+        """
         if not self.wifi_session:
             return
         try:
@@ -2380,9 +2384,12 @@ class TEDAPI:
                     )
                 else:
                     log.debug("v1r: key probe returned no data (possibly transient) - continuing")
-            # Test WiFi fallback path if configured
+            # Verify the WiFi follower path in the background, so an unreachable
+            # WiFi host can't hold up (and time out) a working LAN connect
+            # (jasonacox/pypowerwall-server#221). Follower queries re-test it
+            # with backoff.
             if self.wifi_session:
-                self._test_wifi_path()
+                threading.Thread(target=self._test_wifi_path, name='tedapi-wifi-probe', daemon=True).start()
         except Exception as e:
             # Past the DIN: the connect succeeded (e.g. the key probe failed)
             log.error(f"v1r: Connection error: {e}")
