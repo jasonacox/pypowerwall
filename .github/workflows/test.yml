@@ -24,12 +24,12 @@ jobs:
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
 
     steps:
-      - uses: "actions/checkout@v4"
+      - uses: "actions/checkout@v7"
         with:
           fetch-depth: 0  # IMPORTANT: get full history so comparisons work
           submodules: false
 
-      - uses: "actions/setup-python@v5"
+      - uses: "actions/setup-python@v7"
         with:
           python-version: "${{ matrix.python-version }}"
           cache: pip
@@ -55,7 +55,7 @@ jobs:
       # Upload XML and HTML coverage for browsing (no external service)
       - name: Upload coverage artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.python-version }}
           path: |
