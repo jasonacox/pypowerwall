@@ -1,5 +1,9 @@
 ## pyPowerwall Proxy Release Notes
 
+### Proxy t119 (11 Dec 2026)
+
+* Upgraded to pyPowerwall v0.28.1 - see the library release notes. A v1r connect no longer waits on the `PW_WIFI_HOST` check, so startup isn't held up when that host doesn't answer.
+
 ### Proxy t118 (6 Dec 2026)
 
 * Upgraded to pyPowerwall v0.28.0 - see the library release notes. No proxy-visible changes: the new authorized clients methods and the network status diagnostics fix are library API only.
