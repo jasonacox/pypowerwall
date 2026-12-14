@@ -434,7 +434,7 @@ class TEDAPI:
         self.wifi_cooldown = 0      # timestamp when follower WiFi cooldown expires
         self.wifi_last_success = 0  # timestamp of last successful WiFi call
         self.wifi_fail_count = 0    # consecutive follower WiFi failures (exponential backoff)
-        self._wifi_lock = threading.Lock()  # protects wifi_fail_count, wifi_cooldown and _wifi_test
+        self._wifi_lock = threading.RLock()  # protects wifi_fail_count, wifi_cooldown and _wifi_test
         self._wifi_test = None      # latest background _test_wifi_path() thread
         # Optional signed-v1r transport over wifi_host (opt-in). The regular
         # v1r_transport remains pinned to the wired LAN; this second instance
@@ -2138,12 +2138,13 @@ class TEDAPI:
                 remaining = self.wifi_cooldown - time.time()
                 log.debug("WiFi cooldown active (%.0fs remaining), skipping", remaining)
                 return None
-        if not self.wifi_available:
+            # Same lock as the cooldown check: a test failing in between would be repeated
+            test = None if self.wifi_available else self._start_wifi_test()
+            failed_before = self.wifi_fail_count > 0
+        if test:
             # Wait for the first test, so a one-shot script gets its follower data.
             # After a failure, don't: the host may be down, and the wait would
             # outlast the caller's timeout (jasonacox/pypowerwall-server#221).
-            failed_before = self.wifi_fail_count > 0
-            test = self._start_wifi_test()
             if not failed_before:
                 test.join()
             if not self.wifi_available:

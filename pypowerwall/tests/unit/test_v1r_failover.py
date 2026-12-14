@@ -294,6 +294,38 @@ class TestWifiRetest:
         assert ted._post_tedapi_wifi(b'req') == b'ok'
         ted.wifi_session.get.assert_called_once()
 
+    def test_test_failing_as_the_query_starts_is_not_repeated(self):
+        ted = self._wifi_tedapi()
+        release = threading.Event()
+
+        def unreachable(*args, **kwargs):
+            release.wait(5)
+            raise TimeoutError('connect timeout')
+
+        ted.wifi_session.get.side_effect = unreachable
+        test = ted._start_wifi_test()
+
+        class FailsOnRelease:
+            """_wifi_lock; the test in flight fails once the query lets go of it."""
+            lock, depth = ted._wifi_lock, 0
+
+            def __enter__(self):
+                self.lock.acquire()
+                self.depth += 1
+
+            def __exit__(self, *exc):
+                self.depth -= 1
+                self.lock.release()
+                if not self.depth and threading.current_thread() is not test and not release.is_set():
+                    release.set()
+                    test.join(5)
+
+        ted._wifi_lock = FailsOnRelease()
+        assert ted._post_tedapi_wifi(b'req') is None
+        self._join_probe()
+        ted.wifi_session.get.assert_called_once()
+        assert ted.wifi_fail_count == 1
+
     def test_failed_test_starts_the_backoff(self):
         ted = self._wifi_tedapi()
         ted.wifi_session.get.side_effect = TimeoutError('connect timeout')
@@ -329,10 +361,10 @@ class TestWifiRetest:
             assert ted._post_tedapi_wifi(b'req') is None
             assert ted._post_tedapi_wifi(b'req') is None
             assert not finished.is_set()  # both returned mid-test
-            ted.wifi_session.get.assert_called_once()
         finally:
             release.set()
             self._join_probe()
+        ted.wifi_session.get.assert_called_once()
         assert ted.wifi_fail_count == 2
         assert 200 < ted.wifi_cooldown - time.time() <= 240
         ted.wifi_session.post.assert_not_called()
