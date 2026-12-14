@@ -81,6 +81,14 @@ class TestSyncUptimeMs:
     def test_reads_the_sync_serial_component(self):
         assert _sync_uptime_ms(_controller()) == UPTIME_MS
 
+    def test_escan_bus_null(self):
+        # firmware 27.2.0: the msa SYNC component names the device instead
+        controller = _controller()
+        controller["esCan"]["bus"] = None
+        controller["components"]["msa"].insert(  # a live serial-less slot isn't it (#406)
+            0, {"partNumber": "", "serialNumber": "", "signals": [{"name": "SYNC_Uptime", "value": 5}]})
+        assert _sync_uptime_ms(controller) == UPTIME_MS
+
     def test_ignores_serial_less_and_other_components(self):
         # A live-looking value on a serial-less slot or another device must not be
         # taken (#406: serial-less slots can carry live signals)

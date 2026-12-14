@@ -5,7 +5,8 @@ from typing import Optional, Union
 
 from pypowerwall import __version__
 from pypowerwall.pypowerwall_base import PyPowerwallBase
-from pypowerwall.tedapi import GW_IP, TEDAPI, _parse_gateway_time, lookup, PW2_POD_POWER_SIGNAL_NAMES
+from pypowerwall.tedapi import GW_IP, TEDAPI, _parse_gateway_time, lookup, msa_grid_connected, \
+    PW2_POD_POWER_SIGNAL_NAMES
 from pypowerwall.tedapi.api_version import TEDAPIApiVersion
 from pypowerwall.tedapi.auth_mode import AuthMode
 from pypowerwall.tedapi.decorators import not_implemented_mock_data
@@ -364,6 +365,10 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
         if "SystemConnectedToGrid" in alerts:
             return "SystemGridConnected"
         grid_state = lookup(status, ["esCan", "bus", "ISLANDER", "ISLAND_GridConnection", "ISLAND_GridConnected"])
+        escan = lookup(status, ["esCan"])
+        if isinstance(escan, dict) and escan.get("bus") is None:
+            # Firmware 27.2.0 sends no bus; the controller's msa components carry the same signal
+            grid_state = msa_grid_connected(self.tedapi.get_device_controller())
         if not grid_state:
             log.debug("extract_grid_status: grid_state not found in expected path")
             return None

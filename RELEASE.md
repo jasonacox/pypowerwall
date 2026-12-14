@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* fix(tedapi): keep Powerwall 2 data on gateway firmware 27.2.0, which sends `esCan.bus: null`. The Powerwalls and the gateway are then listed from the controller's `components.msa`, so `vitals()` and `temps()` keep their device names, temperatures, energy counters and available power, and the gateway keeps its uptime. Grid status off-grid is read from `ISLAND_GridConnected` there instead of becoming `None`. Values only the bus carries (solar strings, per-Powerwall energy, power and voltage) stay `None`. Nothing changes while the bus is present. Tested on Powerwall 3 and a recorded Powerwall 2 reply with the bus removed, not yet on a 27.2.0 gateway.
 * ci: every GitHub Action moves to its current Node.js 24 major (`checkout` v7, `setup-python` v7, `upload-artifact` v7, `github-script` v9, the Pages actions and the Docker actions), so runs no longer warn that Node.js 20 actions are being forced onto Node.js 24. No workflow behavior changes.
 
 ## v0.28.1 - WiFi Path Probe in the Background

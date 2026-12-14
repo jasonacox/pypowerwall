@@ -224,6 +224,32 @@ def _msa_family(component):
                 if isinstance(s, dict) and isinstance(s.get('name'), str)}
     return families.pop() if len(families) == 1 else ''
 
+def _bus_devices(status, family):
+    """The devices of one ``esCan.bus`` family ('THC' or 'SYNC') as a list of dicts
+    with ``packagePartNumber`` and ``packageSerialNumber``.
+
+    Firmware 27.2.0 sends ``esCan.bus: null``. The msa components of that family
+    then stand in: on real payloads they list the same devices, with the same part
+    and serial numbers in the same order. Matched by signal name, as msa components
+    have no type; the gateway's own one mixes SYNC_ and ISLAND_ signals."""
+    if lookup(status, ['esCan', 'bus']) is not None:
+        devices = lookup(status, ['esCan', 'bus', family]) or []
+        return devices if isinstance(devices, list) else [devices]
+    return [{'packagePartNumber': c.get('partNumber'), 'packageSerialNumber': c['serialNumber']}
+            for c in lookup(status, ['components', 'msa']) or []
+            if isinstance(c, dict) and c.get('serialNumber') and _msa_signals(c, f'{family}_')]
+
+def msa_grid_connected(device_controller) -> Optional[str]:
+    """ISLAND_GridConnected from the msa components ('ISLAND_GridConnected_Connected'
+    or '..._Island'), or None when missing, unknown or when the components disagree."""
+    values = {_signal_value(s)
+              for c in lookup(device_controller, ['components', 'msa']) or [] if isinstance(c, dict)
+              for s in c.get('signals') or []
+              if isinstance(s, dict) and s.get('name') == 'ISLAND_GridConnected'} - {None}
+    if values in ({'ISLAND_GridConnected_Connected'}, {'ISLAND_GridConnected_Island'}):
+        return values.pop()
+    return None
+
 def _pw2_msa_module_pairing(msa, package_serials):
     """Map each Powerwall 2 package serial to the msa TEPINV component of its module.
 
@@ -322,8 +348,9 @@ def _parse_gateway_time(value) -> Optional[datetime]:
 
 def _sync_uptime_ms(device_controller):
     """SYNC_Uptime (ms) from a DeviceController payload, or None. Read only from the
-    msa component with the esCan SYNC serial, never a serial-less slot (#406)."""
-    serial = lookup(device_controller, ['esCan', 'bus', 'SYNC', 'packageSerialNumber'])
+    msa component with the SYNC serial, never a serial-less slot (#406)."""
+    sync = next(iter(_bus_devices(device_controller, 'SYNC')), {})
+    serial = lookup(sync, ['packageSerialNumber'])
     if not serial or not isinstance(serial, str):
         return None
     for component in lookup(device_controller, ['components', 'msa']) or []:
@@ -3525,7 +3552,8 @@ class TEDAPI:
         for c in lookup(status, ['components', 'msa']) or []:
             if isinstance(c, dict) and c.get('serialNumber') and _msa_family(c) == 'THC':
                 msa_thc.setdefault(c['serialNumber'], _msa_signals(c, 'THC_'))
-        package_serials = [t.get('packageSerialNumber') for t in (lookup(status, ['esCan', 'bus', 'THC']) or [])
+        thc_packages = _bus_devices(status, 'THC')
+        package_serials = [t.get('packageSerialNumber') for t in thc_packages
                            if isinstance(t, dict) and t.get('packageSerialNumber')]
         msa_modules = _pw2_msa_module_pairing(lookup(status, ['components', 'msa']), package_serials)
         msa_pinv = {pkg: _msa_signals(c, 'PINV_') for pkg, c in msa_modules.items()}
@@ -3549,7 +3577,7 @@ class TEDAPI:
         tepinv = {}
         tepod = {}
         # Loop through each THC device serial number
-        for i, p in enumerate(lookup(status, ['esCan', 'bus', 'THC']) or {}):
+        for i, p in enumerate(thc_packages):
             if not p['packageSerialNumber']:
                 continue
             packagePartNumber = p.get('packagePartNumber', str(i))
@@ -3650,7 +3678,7 @@ class TEDAPI:
 
         # Create TESYNC block
         tesync = {}
-        sync = lookup(status, ['esCan', 'bus', 'SYNC']) or {}
+        sync = next(iter(_bus_devices(status, 'SYNC')), {})
         islander = lookup(status, ['esCan', 'bus', 'ISLANDER']) or {}
         packagePartNumber = sync.get('packagePartNumber', None)
         packageSerialNumber = sync.get('packageSerialNumber', None)
@@ -3676,7 +3704,8 @@ class TEDAPI:
             "ISLAND_FreqL2_Main": lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_FreqL2_Main']),
             "ISLAND_FreqL3_Load": lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_FreqL3_Load']),
             "ISLAND_FreqL3_Main": lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_FreqL3_Main']),
-            "ISLAND_GridConnected": lookup(islander, ['ISLAND_GridConnection', 'ISLAND_GridConnected']),
+            "ISLAND_GridConnected": lookup(islander, ['ISLAND_GridConnection', 'ISLAND_GridConnected'])
+                                    if lookup(status, ['esCan', 'bus']) is not None else msa_grid_connected(status),
             "ISLAND_GridState": lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_GridState']),
             "ISLAND_L1L2PhaseDelta":lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_L1L2PhaseDelta']),
             "ISLAND_L1L3PhaseDelta": lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_L1L3PhaseDelta']),
