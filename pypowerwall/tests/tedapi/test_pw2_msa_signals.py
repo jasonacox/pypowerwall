@@ -403,6 +403,13 @@ class TestEsCanBusNull:
         status["esCan"]["bus"]["THC"] = []
         assert not [k for k in _vitals(status) if k.startswith(("TETHC--", "TEPINV--", "TEPOD--"))]
 
+    def test_msa_is_not_used_when_escan_is_null(self):
+        status = copy.deepcopy(FIXTURE)
+        status["esCan"] = None  # gateway not reporting, not firmware 27.2.0
+        vitals = _vitals(status)
+        assert not [k for k in vitals if k.startswith(("TETHC--", "TEPINV--", "TEPOD--"))]
+        assert "TESYNC--None--None" in vitals
+
     def test_no_bus_and_no_msa(self):
         status = self._bus_null()
         status["components"] = None

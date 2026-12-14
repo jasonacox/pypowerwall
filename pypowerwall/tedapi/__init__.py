@@ -224,6 +224,12 @@ def _msa_family(component):
                 if isinstance(s, dict) and isinstance(s.get('name'), str)}
     return families.pop() if len(families) == 1 else ''
 
+def _bus_missing(status):
+    """True when the gateway answered without ``esCan.bus``, as firmware 27.2.0 does.
+    A null ``esCan`` is a gateway that isn't reporting, so it doesn't count."""
+    escan = lookup(status, ['esCan'])
+    return isinstance(escan, dict) and escan.get('bus') is None
+
 def _bus_devices(status, family):
     """The devices of one ``esCan.bus`` family ('THC' or 'SYNC') as a list of dicts
     with ``packagePartNumber`` and ``packageSerialNumber``.
@@ -232,7 +238,7 @@ def _bus_devices(status, family):
     then stand in: on real payloads they list the same devices, with the same part
     and serial numbers in the same order. Matched by signal name, as msa components
     have no type; the gateway's own one mixes SYNC_ and ISLAND_ signals."""
-    if lookup(status, ['esCan', 'bus']) is not None:
+    if not _bus_missing(status):
         devices = lookup(status, ['esCan', 'bus', family]) or []
         return devices if isinstance(devices, list) else [devices]
     return [{'packagePartNumber': c.get('partNumber'), 'packageSerialNumber': c['serialNumber']}
@@ -3704,8 +3710,8 @@ class TEDAPI:
             "ISLAND_FreqL2_Main": lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_FreqL2_Main']),
             "ISLAND_FreqL3_Load": lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_FreqL3_Load']),
             "ISLAND_FreqL3_Main": lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_FreqL3_Main']),
-            "ISLAND_GridConnected": lookup(islander, ['ISLAND_GridConnection', 'ISLAND_GridConnected'])
-                                    if lookup(status, ['esCan', 'bus']) is not None else msa_grid_connected(status),
+            "ISLAND_GridConnected": msa_grid_connected(status) if _bus_missing(status)
+                                    else lookup(islander, ['ISLAND_GridConnection', 'ISLAND_GridConnected']),
             "ISLAND_GridState": lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_GridState']),
             "ISLAND_L1L2PhaseDelta":lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_L1L2PhaseDelta']),
             "ISLAND_L1L3PhaseDelta": lookup(islander, ['ISLAND_AcMeasurements', 'ISLAND_L1L3PhaseDelta']),
