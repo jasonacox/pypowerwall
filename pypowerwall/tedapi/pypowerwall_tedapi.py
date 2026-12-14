@@ -358,7 +358,9 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
             }
         return data
 
-    def extract_grid_status(self, status, force=False) -> Optional[str]:
+    def extract_grid_status(self, status, controller=None, force=False) -> Optional[str]:
+        """Grid status from a status payload, or None when unknown. ``controller`` is the
+        DeviceController payload if the caller has it; else it's fetched when needed."""
         if status is None:
             return None
         alerts = lookup(status, ["control", "alerts", "active"]) or []
@@ -366,7 +368,9 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
             return "SystemGridConnected"
         if _bus_missing(status):
             # The controller's msa components carry the same signal
-            grid_state = msa_grid_connected(self.tedapi.get_device_controller(force=force))
+            if controller is None:
+                controller = self.tedapi.get_device_controller(force=force)
+            grid_state = msa_grid_connected(controller)
         else:
             grid_state = lookup(status, ["esCan", "bus", "ISLANDER", "ISLAND_GridConnection", "ISLAND_GridConnected"])
         if not grid_state:
@@ -981,7 +985,8 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
         config = self.tedapi.get_config(force=force)
         if not isinstance(status, dict) or not isinstance(config, dict):
             return None
-        grid_status = self.extract_grid_status(status, force=force)
+        controller = self.tedapi.get_device_controller(force=force) or {}
+        grid_status = self.extract_grid_status(status, controller)
         total_pack_energy = lookup(status, ["control", "systemStatus", "nominalFullPackEnergyWh"])
         energy_left = lookup(status, ["control", "systemStatus", "nominalEnergyRemainingWh"])
         batteryBlocks = lookup(status, ["control", "batteryBlocks"]) or []
@@ -1022,8 +1027,7 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
         # the TEPOD type).
         charge_signal, discharge_signal = PW2_POD_POWER_SIGNAL_NAMES
         pod_power = {}
-        for component in lookup(self.tedapi.get_device_controller(force=force),
-                                ["components", "msa"]) or []:
+        for component in lookup(controller, ["components", "msa"]) or []:
             if not isinstance(component, dict):
                 continue
             serial = component.get("serialNumber")
