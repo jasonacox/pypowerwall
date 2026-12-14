@@ -434,7 +434,8 @@ class TEDAPI:
         self.wifi_cooldown = 0      # timestamp when follower WiFi cooldown expires
         self.wifi_last_success = 0  # timestamp of last successful WiFi call
         self.wifi_fail_count = 0    # consecutive follower WiFi failures (exponential backoff)
-        self._wifi_lock = threading.Lock()  # protects wifi_fail_count and wifi_cooldown
+        self._wifi_lock = threading.Lock()  # protects wifi_fail_count, wifi_cooldown and _wifi_test
+        self._wifi_test = None      # latest background _test_wifi_path() thread
         # Optional signed-v1r transport over wifi_host (opt-in). The regular
         # v1r_transport remains pinned to the wired LAN; this second instance
         # is only selected when lan_failed is set and a probe has confirmed it.
@@ -2061,11 +2062,33 @@ class TEDAPI:
         self.wifi_session = session
         log.debug(f"WiFi fallback session initialized for {self.wifi_host}")
 
+    def _start_wifi_test(self) -> threading.Thread:
+        """Run _test_wifi_path() in the background; returns its thread (the one
+        already running, if any)."""
+        with self._wifi_lock:
+            if self._wifi_test is None or not self._wifi_test.is_alive():
+                self._wifi_test = threading.Thread(
+                    target=self._test_wifi_path, name='tedapi-wifi-probe', daemon=True)
+                self._wifi_test.start()
+            return self._wifi_test
+
+    def _wifi_failed(self):
+        """Mark the follower WiFi path down and back off (60s * 2^fail_count, max 128 min)."""
+        self.wifi_available = False
+        with self._wifi_lock:
+            # One step per burst: another thread may have set the cooldown already (issue #310)
+            if self.wifi_cooldown <= time.time():
+                self.wifi_fail_count += 1
+                backoff = min(60 * (2 ** self.wifi_fail_count), 7680)
+                self.wifi_cooldown = time.time() + backoff
+                log.debug("WiFi unavailable, next retry in %.0fs (failure #%d)",
+                          backoff, self.wifi_fail_count)
+
     def _test_wifi_path(self):
         """Test WiFi TEDAPI connectivity by fetching DIN and set wifi_available.
 
         Blocks for up to the WiFi session's timeout and retry when the host
-        doesn't answer, so connect runs it in a background thread.
+        doesn't answer, so run it with _start_wifi_test().
         """
         if not self.wifi_session:
             return
@@ -2077,10 +2100,10 @@ class TEDAPI:
                 self.wifi_last_success = time.time()
                 log.info("WiFi follower path verified (%s)", self.wifi_host)
             else:
-                self.wifi_available = False
+                self._wifi_failed()
                 log.warning("WiFi path returned status %d, followers will be skipped", r.status_code)
         except Exception as e:
-            self.wifi_available = False
+            self._wifi_failed()
             log.warning("WiFi path unreachable (%s), followers will be skipped: %s", self.wifi_host, e)
 
     def _fetch_wifi_din(self) -> Optional[str]:
@@ -2110,26 +2133,20 @@ class TEDAPI:
         """
         if not self.wifi_session:
             return None
-        # Exponential backoff for follower WiFi failures (60s * 2^fail_count, max 128 min)
-        # Use a lock so concurrent threads don't all increment fail_count simultaneously
-        # and spike the backoff to maximum in one burst (issue #310).
         with self._wifi_lock:
             if self.wifi_cooldown > time.time():
                 remaining = self.wifi_cooldown - time.time()
                 log.debug("WiFi cooldown active (%.0fs remaining), skipping", remaining)
                 return None
-        # Re-test WiFi if previously unavailable and cooldown has expired
         if not self.wifi_available:
-            self._test_wifi_path()
+            # Wait for the first test, so a one-shot script gets its follower data.
+            # After a failure, don't: the host may be down, and the wait would
+            # outlast the caller's timeout (jasonacox/pypowerwall-server#221).
+            failed_before = self.wifi_fail_count > 0
+            test = self._start_wifi_test()
+            if not failed_before:
+                test.join()
             if not self.wifi_available:
-                with self._wifi_lock:
-                    # Re-check cooldown: another thread may have set one while we tested
-                    if self.wifi_cooldown <= time.time():
-                        self.wifi_fail_count += 1
-                        backoff = min(60 * (2 ** self.wifi_fail_count), 7680)  # caps at ~128 min
-                        self.wifi_cooldown = time.time() + backoff
-                        log.debug("WiFi unavailable, next retry in %.0fs (failure #%d)",
-                                   backoff, self.wifi_fail_count)
                 return None
         url = f'https://{self.wifi_host}{url_suffix}'
         try:
@@ -2143,12 +2160,7 @@ class TEDAPI:
                 return None
             if r.status_code != HTTPStatus.OK:
                 log.error("WiFi TEDAPI error for %s: %s", url_suffix, r.status_code)
-                with self._wifi_lock:
-                    if self.wifi_cooldown <= time.time():
-                        self.wifi_fail_count += 1
-                        backoff = min(60 * (2 ** self.wifi_fail_count), 7680)
-                        self.wifi_cooldown = time.time() + backoff
-                self.wifi_available = False
+                self._wifi_failed()
                 return None
             # Success — reset failure tracking (including a cooldown another
             # thread set while this request was in flight: the path works)
@@ -2160,12 +2172,7 @@ class TEDAPI:
             return decompress_response(r.content)
         except Exception as e:
             log.error("WiFi TEDAPI request failed: %s", e)
-            with self._wifi_lock:
-                if self.wifi_cooldown <= time.time():
-                    self.wifi_fail_count += 1
-                    backoff = min(60 * (2 ** self.wifi_fail_count), 7680)
-                    self.wifi_cooldown = time.time() + backoff
-            self.wifi_available = False
+            self._wifi_failed()
             return None
 
     def _bearer_login(self):
@@ -2389,7 +2396,7 @@ class TEDAPI:
             # (jasonacox/pypowerwall-server#221). Follower queries re-test it
             # with backoff.
             if self.wifi_session:
-                threading.Thread(target=self._test_wifi_path, name='tedapi-wifi-probe', daemon=True).start()
+                self._start_wifi_test()
         except Exception as e:
             # Past the DIN: the connect succeeded (e.g. the key probe failed)
             log.error(f"v1r: Connection error: {e}")
