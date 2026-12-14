@@ -171,6 +171,14 @@ PW2_MSA_SIGNAL_NAMES = (
 PW2_POD_POWER_SIGNAL_NAMES = ("POD_available_charge_power", "POD_available_dischg_power")
 PW2_MSA_COMPONENT_TYPES = ("TEPOD",)
 
+#
+# Grid connection without esCan.bus (firmware 27.2.0 sends it as null): the same
+# ISLAND_GridConnected enum, on the gateway's own msa components. Validated on-grid
+# 2026-12-13 on 2x PW3 + Backup Gateway 2 (firmware 26.42.2): all three components
+# that carry it matched esCan.bus.ISLANDER. A PW2 site (Backup Gateway 1, #416)
+# returned it too.
+GRID_MSA_SIGNAL_NAMES = ("ISLAND_GridConnected",)
+
 EXTRA_SIGNAL_NAMES = {
     QueryRole.COMPONENTS: {
         "pchSignalNames": ("PCH_AmbientTemp", "PCH_heatsinkTemp") + PW3_FAN_SIGNAL_NAMES
@@ -184,8 +192,9 @@ EXTRA_SIGNAL_NAMES = {
     },
     QueryRole.DEVICE_CONTROLLER_FULL: {
         # SYNC_Uptime first (#419), then the PW2 per-Powerwall names, then the
-        # TEPOD available-power names
-        "msaSignals": GATEWAY_MSA_SIGNAL_NAMES + PW2_MSA_SIGNAL_NAMES + PW2_POD_POWER_SIGNAL_NAMES,
+        # TEPOD available-power names, then the grid connection
+        "msaSignals": GATEWAY_MSA_SIGNAL_NAMES + PW2_MSA_SIGNAL_NAMES + PW2_POD_POWER_SIGNAL_NAMES
+                      + GRID_MSA_SIGNAL_NAMES,
     },
 }
 

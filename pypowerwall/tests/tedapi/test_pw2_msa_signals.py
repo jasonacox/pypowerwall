@@ -88,16 +88,17 @@ class TestDeviceControllerRequestQuery:
         captured_types = captured["msaComp"]["types"]
         assert request["msaComp"]["types"][:len(captured_types)] == captured_types
         assert request["msaComp"]["types"][len(captured_types):] == list(q.PW2_MSA_COMPONENT_TYPES)
-        # #419's SYNC_Uptime goes first, then the PW2 names, then the POD names
+        # #419's SYNC_Uptime goes first, then the PW2 names, the POD names and the grid connection
         assert request["msaSignals"] == captured["msaSignals"] + list(q.GATEWAY_MSA_SIGNAL_NAMES) \
-            + PW2_NAMES + POD_POWER_NAMES
+            + PW2_NAMES + POD_POWER_NAMES + ["ISLAND_GridConnected"]
         assert set(request) == set(captured)
 
     def test_single_source_of_truth(self):
         assert list(q.PW2_MSA_SIGNAL_NAMES) == PW2_NAMES
         assert list(q.PW2_POD_POWER_SIGNAL_NAMES) == POD_POWER_NAMES
         assert q.EXTRA_SIGNAL_NAMES[QueryRole.DEVICE_CONTROLLER_FULL]["msaSignals"] == (
-            q.GATEWAY_MSA_SIGNAL_NAMES + q.PW2_MSA_SIGNAL_NAMES + q.PW2_POD_POWER_SIGNAL_NAMES)
+            q.GATEWAY_MSA_SIGNAL_NAMES + q.PW2_MSA_SIGNAL_NAMES + q.PW2_POD_POWER_SIGNAL_NAMES
+            + q.GRID_MSA_SIGNAL_NAMES)
         assert q.EXTRA_COMPONENT_TYPES[QueryRole.DEVICE_CONTROLLER_FULL] == {
             "msaComp": q.PW2_MSA_COMPONENT_TYPES}
 
@@ -367,3 +368,57 @@ class TestPw2Vitals:
         status["components"] = None
         block = _tepinv(_vitals(status), 1)
         assert all(block[key] is None for key in PINV_MSA_KEYS)
+
+
+# --- esCan.bus null (firmware 27.2.0) ------------------------------------------
+
+class TestEsCanBusNull:
+    """Firmware 27.2.0 sends ``esCan.bus: null``; the msa components still name the
+    Powerwalls and the gateway."""
+
+    @staticmethod
+    def _bus_null():
+        status = copy.deepcopy(FIXTURE)
+        status["esCan"]["bus"] = None
+        return status
+
+    def test_blocks_keep_their_names_and_msa_values(self):
+        before, after = _vitals(copy.deepcopy(FIXTURE)), _vitals(self._bus_null())
+        assert after.keys() == before.keys()
+        for n in range(1, 5):
+            tethc = f"TETHC--{PART[n]}--PACKAGE_SERIAL_{n}"
+            assert after[tethc]["THC_AmbientTemp"] == _msa_value(f"PACKAGE_SERIAL_{n}", "THC_AmbientTemp")
+            assert after[tethc]["THC_State"] == before[tethc]["THC_State"]
+            for key in PINV_MSA_KEYS:
+                assert _tepinv(after, n)[key] == _tepinv(before, n)[key], (n, key)
+        assert after["TESYNC--1118431-00-L--GATEWAY_SERIAL"]["SYNC_ExternallyPowered"] is False
+
+    def test_bus_only_values_are_none(self):
+        after = _vitals(self._bus_null())
+        assert _tepinv(after, 1)["PINV_Pout"] is None
+        assert after[f"TEPOD--{PART[1]}--PACKAGE_SERIAL_1"]["POD_nom_full_pack_energy"] is None
+
+    def test_msa_is_not_used_while_the_bus_is_present(self):
+        status = copy.deepcopy(FIXTURE)
+        status["esCan"]["bus"]["THC"] = []
+        assert not [k for k in _vitals(status) if k.startswith(("TETHC--", "TEPINV--", "TEPOD--"))]
+
+    def test_msa_is_not_used_when_escan_is_null(self):
+        status = copy.deepcopy(FIXTURE)
+        status["esCan"] = None  # gateway not reporting, not firmware 27.2.0
+        vitals = _vitals(status)
+        assert not [k for k in vitals if k.startswith(("TETHC--", "TEPINV--", "TEPOD--"))]
+        assert "TESYNC--None--None" in vitals
+
+    def test_no_bus_and_no_msa(self):
+        status = self._bus_null()
+        status["components"] = None
+        assert "TESYNC--None--None" in _vitals(status)
+
+    def test_grid_connection(self):
+        status = self._bus_null()
+        sync = next(c for c in status["components"]["msa"] if c["signals"] and c["serialNumber"] == "GATEWAY_SERIAL")
+        sync["signals"].append({"name": "ISLAND_GridConnected", "value": None, "boolValue": None,
+                                "textValue": "ISLAND_GridConnected_Connected"})
+        block = _vitals(status)["TESYNC--1118431-00-L--GATEWAY_SERIAL"]  # still named with both prefixes
+        assert block["ISLAND_GridConnected"] == "ISLAND_GridConnected_Connected"

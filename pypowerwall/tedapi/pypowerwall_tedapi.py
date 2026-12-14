@@ -5,7 +5,8 @@ from typing import Optional, Union
 
 from pypowerwall import __version__
 from pypowerwall.pypowerwall_base import PyPowerwallBase
-from pypowerwall.tedapi import GW_IP, TEDAPI, _parse_gateway_time, lookup, PW2_POD_POWER_SIGNAL_NAMES
+from pypowerwall.tedapi import GW_IP, TEDAPI, _bus_missing, _parse_gateway_time, lookup, \
+    msa_grid_connected, PW2_POD_POWER_SIGNAL_NAMES
 from pypowerwall.tedapi.api_version import TEDAPIApiVersion
 from pypowerwall.tedapi.auth_mode import AuthMode
 from pypowerwall.tedapi.decorators import not_implemented_mock_data
@@ -357,13 +358,21 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
             }
         return data
 
-    def extract_grid_status(self, status) -> Optional[str]:
+    def extract_grid_status(self, status, controller=None, force=False) -> Optional[str]:
+        """Grid status from a status payload, or None when unknown. ``controller`` is the
+        DeviceController payload if the caller has it; else it's fetched when needed."""
         if status is None:
             return None
         alerts = lookup(status, ["control", "alerts", "active"]) or []
         if "SystemConnectedToGrid" in alerts:
             return "SystemGridConnected"
-        grid_state = lookup(status, ["esCan", "bus", "ISLANDER", "ISLAND_GridConnection", "ISLAND_GridConnected"])
+        if _bus_missing(status):
+            # The controller's msa components carry the same signal
+            if controller is None:
+                controller = self.tedapi.get_device_controller(force=force)
+            grid_state = msa_grid_connected(controller)
+        else:
+            grid_state = lookup(status, ["esCan", "bus", "ISLANDER", "ISLAND_GridConnection", "ISLAND_GridConnected"])
         if not grid_state:
             log.debug("extract_grid_status: grid_state not found in expected path")
             return None
@@ -378,7 +387,7 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
             if status is None:
                 log.debug("get_api_system_status_grid_status: get_status returned None")
                 return None
-            grid_status = self.extract_grid_status(status)
+            grid_status = self.extract_grid_status(status, force=force)
             if grid_status is None:
                 log.debug("get_api_system_status_grid_status: extract_grid_status returned None")
                 return None
@@ -976,7 +985,8 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
         config = self.tedapi.get_config(force=force)
         if not isinstance(status, dict) or not isinstance(config, dict):
             return None
-        grid_status = self.extract_grid_status(status)
+        controller = self.tedapi.get_device_controller(force=force) or {}
+        grid_status = self.extract_grid_status(status, controller)
         total_pack_energy = lookup(status, ["control", "systemStatus", "nominalFullPackEnergyWh"])
         energy_left = lookup(status, ["control", "systemStatus", "nominalEnergyRemainingWh"])
         batteryBlocks = lookup(status, ["control", "batteryBlocks"]) or []
@@ -1017,8 +1027,7 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
         # the TEPOD type).
         charge_signal, discharge_signal = PW2_POD_POWER_SIGNAL_NAMES
         pod_power = {}
-        for component in lookup(self.tedapi.get_device_controller(force=force),
-                                ["components", "msa"]) or []:
+        for component in lookup(controller, ["components", "msa"]) or []:
             if not isinstance(component, dict):
                 continue
             serial = component.get("serialNumber")
