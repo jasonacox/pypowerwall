@@ -358,7 +358,7 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
             }
         return data
 
-    def extract_grid_status(self, status) -> Optional[str]:
+    def extract_grid_status(self, status, force=False) -> Optional[str]:
         if status is None:
             return None
         alerts = lookup(status, ["control", "alerts", "active"]) or []
@@ -368,7 +368,7 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
         escan = lookup(status, ["esCan"])
         if isinstance(escan, dict) and escan.get("bus") is None:
             # Firmware 27.2.0 sends no bus; the controller's msa components carry the same signal
-            grid_state = msa_grid_connected(self.tedapi.get_device_controller())
+            grid_state = msa_grid_connected(self.tedapi.get_device_controller(force=force))
         if not grid_state:
             log.debug("extract_grid_status: grid_state not found in expected path")
             return None
@@ -383,7 +383,7 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
             if status is None:
                 log.debug("get_api_system_status_grid_status: get_status returned None")
                 return None
-            grid_status = self.extract_grid_status(status)
+            grid_status = self.extract_grid_status(status, force=force)
             if grid_status is None:
                 log.debug("get_api_system_status_grid_status: extract_grid_status returned None")
                 return None
@@ -981,7 +981,7 @@ class PyPowerwallTEDAPI(PyPowerwallBase):
         config = self.tedapi.get_config(force=force)
         if not isinstance(status, dict) or not isinstance(config, dict):
             return None
-        grid_status = self.extract_grid_status(status)
+        grid_status = self.extract_grid_status(status, force=force)
         total_pack_energy = lookup(status, ["control", "systemStatus", "nominalFullPackEnergyWh"])
         energy_left = lookup(status, ["control", "systemStatus", "nominalEnergyRemainingWh"])
         batteryBlocks = lookup(status, ["control", "batteryBlocks"]) or []

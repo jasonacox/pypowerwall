@@ -47,6 +47,16 @@ def test_grid_status_without_the_bus(controller, expected):
     assert (result or {}).get("grid_status") == expected
 
 
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("api", ["get_api_system_status_grid_status", "get_api_system_status"])
+def test_force_reaches_the_controller(api, force):
+    backend = _backend(_status(), _controller(ISLAND))
+    backend.tedapi.get_config.return_value = {}
+    backend.tedapi.get_blocks.return_value = {}
+    getattr(backend, api)(force=force)
+    assert backend.tedapi.get_device_controller.call_args_list[0].kwargs == {"force": force}
+
+
 def test_alert_decides_first():
     backend = _backend(_status(alerts=["SystemConnectedToGrid"]), _controller(ISLAND))
     assert backend.get_api_system_status_grid_status()["grid_status"] == UP
