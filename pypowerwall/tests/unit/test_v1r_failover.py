@@ -263,6 +263,147 @@ class TestConnectV1rWifiProbe:
         assert any('WiFi follower path verified' in r.message for r in caplog.records)
 
 
+class TestWifiRetest:
+    """Only the first follower query waits for a WiFi path test; a re-test of a
+    failed path never holds one up (jasonacox/pypowerwall-server#221)."""
+
+    @staticmethod
+    def _wifi_tedapi():
+        ted = _make_tedapi()
+        ted.wifi_session = MagicMock()
+        ted.wifi_host = '192.168.91.1'
+        ted.wifi_session.post.return_value = _din_response('ok')
+        return ted
+
+    @staticmethod
+    def _join_probe():
+        TestConnectV1rWifiProbe._join_probe()
+
+    def test_first_query_waits_for_the_test_in_flight(self):
+        ted = self._wifi_tedapi()
+        release = threading.Event()
+
+        def slow(*args, **kwargs):
+            release.wait(5)
+            return _din_response()
+
+        ted.wifi_session.get.side_effect = slow
+        ted._start_wifi_test()  # what connect does
+        threading.Timer(0.1, release.set).start()
+
+        assert ted._post_tedapi_wifi(b'req') == b'ok'
+        ted.wifi_session.get.assert_called_once()
+
+    def test_test_failing_as_the_query_starts_is_not_repeated(self):
+        ted = self._wifi_tedapi()
+        release = threading.Event()
+
+        def unreachable(*args, **kwargs):
+            release.wait(5)
+            raise TimeoutError('connect timeout')
+
+        ted.wifi_session.get.side_effect = unreachable
+        test = ted._start_wifi_test()
+
+        class FailsOnRelease:
+            """_wifi_lock; the test in flight fails once the query lets go of it."""
+            lock, depth = ted._wifi_lock, 0
+
+            def __enter__(self):
+                self.lock.acquire()
+                self.depth += 1
+
+            def __exit__(self, *exc):
+                self.depth -= 1
+                self.lock.release()
+                if not self.depth and threading.current_thread() is not test and not release.is_set():
+                    release.set()
+                    test.join(5)
+
+        ted._wifi_lock = FailsOnRelease()
+        assert ted._post_tedapi_wifi(b'req') is None
+        self._join_probe()
+        ted.wifi_session.get.assert_called_once()
+        assert ted.wifi_fail_count == 1
+
+    def test_failed_test_starts_the_backoff(self):
+        ted = self._wifi_tedapi()
+        ted.wifi_session.get.side_effect = TimeoutError('connect timeout')
+
+        ted._start_wifi_test().join(5)
+
+        assert ted.wifi_fail_count == 1
+        assert 100 < ted.wifi_cooldown - time.time() <= 120
+        assert ted._post_tedapi_wifi(b'req') is None
+        ted.wifi_session.get.assert_called_once()  # no second test
+
+    def test_rejected_test_starts_the_backoff(self):
+        ted = self._wifi_tedapi()
+        ted.wifi_session.get.return_value.status_code = HTTPStatus.FORBIDDEN
+
+        ted._start_wifi_test().join(5)
+
+        assert ted.wifi_available is False
+        assert ted.wifi_fail_count == 1
+
+    def test_retest_does_not_hold_up_the_query(self):
+        ted = self._wifi_tedapi()
+        ted.wifi_fail_count = 1  # failed before, backoff expired
+        release, finished = threading.Event(), threading.Event()
+
+        def unreachable(*args, **kwargs):
+            release.wait(5)
+            finished.set()
+            raise TimeoutError('connect timeout')
+
+        ted.wifi_session.get.side_effect = unreachable
+        try:
+            assert ted._post_tedapi_wifi(b'req') is None
+            assert ted._post_tedapi_wifi(b'req') is None
+            assert not finished.is_set()  # both returned mid-test
+        finally:
+            release.set()
+            self._join_probe()
+        ted.wifi_session.get.assert_called_once()
+        assert ted.wifi_fail_count == 2
+        assert 200 < ted.wifi_cooldown - time.time() <= 240
+        ted.wifi_session.post.assert_not_called()
+
+    def test_recovered_path_serves_the_next_query(self):
+        ted = self._wifi_tedapi()
+        ted.wifi_fail_count = 1
+        ted.wifi_session.get.side_effect = lambda *a, **k: _din_response()
+
+        ted._post_tedapi_wifi(b'req')
+        self._join_probe()
+
+        assert ted._post_tedapi_wifi(b'req') == b'ok'
+        assert ted.wifi_fail_count == 0
+
+    def test_failed_request_is_retested_after_the_backoff(self):
+        for failure in (TimeoutError('read timeout'), MagicMock(status_code=500)):
+            ted = self._wifi_tedapi()
+            ted.wifi_available = True
+            ted.wifi_session.post.side_effect = [failure]
+            ted.wifi_session.get.side_effect = TimeoutError('connect timeout')
+
+            assert ted._post_tedapi_wifi(b'req') is None
+            assert ted.wifi_available is False
+            assert ted.wifi_fail_count == 1
+
+            for failures in (2, 3):  # a new test each time the backoff expires
+                ted.wifi_cooldown = 0
+                assert ted._post_tedapi_wifi(b'req') is None
+                self._join_probe()
+                assert ted.wifi_fail_count == failures
+
+    def test_failures_in_one_burst_count_once(self):
+        ted = self._wifi_tedapi()
+        ted._wifi_failed()
+        ted._wifi_failed()
+        assert ted.wifi_fail_count == 1
+
+
 # ---------------------------------------------------------------------------
 # Tests: _post_tedapi() recovery probe over fallback
 # ---------------------------------------------------------------------------
