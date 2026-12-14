@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* fix(tedapi): an unreachable WiFi follower host (`wifi_host`) no longer stalls v1r queries each time it is re-tested. Re-tests run in the background, and a failed test at connect starts the backoff; before, a follower query waited up to twice the timeout, long enough for pypowerwall-server to show the gateway offline until the next poll (jasonacox/pypowerwall-server#221). The first query still waits for the first test, so one-shot scripts get their follower data.
 * ci: every GitHub Action moves to its current Node.js 24 major (`checkout` v7, `setup-python` v7, `upload-artifact` v7, `github-script` v9, the Pages actions and the Docker actions), so runs no longer warn that Node.js 20 actions are being forced onto Node.js 24. No workflow behavior changes.
 
 ## v0.28.1 - WiFi Path Probe in the Background
