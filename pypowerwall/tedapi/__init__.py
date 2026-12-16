@@ -245,13 +245,22 @@ def _bus_devices(status, family):
             for c in lookup(status, ['components', 'msa']) or []
             if isinstance(c, dict) and c.get('serialNumber') and _msa_signals(c, f'{family}_')]
 
+# Firmware 27.2.0 sends ISLAND_GridConnected as a boolean instead of the enum
+# text (#495). True = connected is confirmed on a 27.2.0 gateway; False = islanded
+# is inferred from the enum semantics, not observed in an outage.
+_GRID_CONNECTED_BOOL = {True: 'ISLAND_GridConnected_Connected',
+                        False: 'ISLAND_GridConnected_Island'}
+
 def msa_grid_connected(device_controller) -> Optional[str]:
     """ISLAND_GridConnected from the msa components ('ISLAND_GridConnected_Connected'
-    or '..._Island'), or None when missing, unknown or when the components disagree."""
-    values = {_signal_value(s)
+    or '..._Island'), or None when missing, unknown or when the components disagree.
+    Boolean values (firmware 27.2.0) map to the same enum strings, so downstream
+    code is unchanged."""
+    values = {_GRID_CONNECTED_BOOL.get(v, v)
               for c in lookup(device_controller, ['components', 'msa']) or [] if isinstance(c, dict)
               for s in c.get('signals') or []
-              if isinstance(s, dict) and s.get('name') == 'ISLAND_GridConnected'} - {None}
+              if isinstance(s, dict) and s.get('name') == 'ISLAND_GridConnected'
+              for v in [_signal_value(s)]} - {None}
     if values in ({'ISLAND_GridConnected_Connected'}, {'ISLAND_GridConnected_Island'}):
         return values.pop()
     return None

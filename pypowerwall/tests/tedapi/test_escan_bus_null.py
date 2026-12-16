@@ -16,7 +16,9 @@ def _controller(*states):
     return {"components": {"msa": [None] + [
         {"partNumber": "", "serialNumber": "", "signals": [
             {"name": "MSA_pcbaId", "value": None, "boolValue": None, "textValue": None},
-            {"name": "ISLAND_GridConnected", "value": None, "boolValue": None, "textValue": state}]}
+            {"name": "ISLAND_GridConnected", "value": None,
+             **({"boolValue": state, "textValue": None} if isinstance(state, bool)
+                else {"boolValue": None, "textValue": state})}]}
         for state in states]}}
 
 
@@ -36,6 +38,11 @@ def _backend(status, controller):
     (_controller(CONNECTED, CONNECTED, CONNECTED), UP),
     (_controller(ISLAND, None, ISLAND), DOWN),
     (_controller(CONNECTED, ISLAND), None),       # disagreement: never guess
+    (_controller(True, True, True), UP),          # 27.2.0 boolean: True = connected (#495)
+    (_controller(False, None, False), DOWN),      # boolean False = islanded (inferred)
+    (_controller(True, False), None),             # boolean disagreement: never guess
+    (_controller(True, CONNECTED), UP),           # boolean mixed with matching enum agrees
+    (_controller(False, ISLAND), DOWN),           # boolean mixed with matching enum agrees
     (_controller("ISLAND_GridConnected_Other"), None),
     (_controller(None), None),
     (_controller(), None),

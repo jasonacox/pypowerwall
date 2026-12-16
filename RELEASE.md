@@ -1,5 +1,9 @@
 # RELEASE NOTES
 
+## Unreleased
+
+* fix(tedapi): `ISLAND_GridConnected` is no longer null on gateway firmware 27.2.0, which sends the signal as a boolean instead of the enum text. The boolean maps to the existing enum strings so `vitals()` and `grid_status()` are unchanged downstream. True = connected is confirmed on a 27.2.0 gateway; False = islanded is inferred, not observed in an outage. Thank you @youzer-name for tracing the change to the boolean signal (#495)!
+
 ## v0.28.2 - WiFi Re-tests and Firmware 27.2.0
 
 Two TEDAPI fixes: a WiFi host (`wifi_host`) that stays unreachable no longer stalls v1r polling, and Powerwall 2 temperatures and most vitals should come back on gateway firmware 27.2.0 (not yet tested on one). Thank you @ChrisJ60 for the WiFi report and logs (jasonacox/pypowerwall-server#221), @jasonacox-sam for diagnosing it, @youzer-name for tracing the 27.2.0 change to `esCan.bus`, and @DMBlakeley for confirming the missing temperatures! (Patch bump: bug fixes only.)
