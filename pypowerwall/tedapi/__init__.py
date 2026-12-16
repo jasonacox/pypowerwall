@@ -254,9 +254,10 @@ _GRID_CONNECTED_BOOL = {True: 'ISLAND_GridConnected_Connected',
 def msa_grid_connected(device_controller) -> Optional[str]:
     """ISLAND_GridConnected from the msa components ('ISLAND_GridConnected_Connected'
     or '..._Island'), or None when missing, unknown or when the components disagree.
-    Boolean values (firmware 27.2.0) map to the same enum strings, so downstream
-    code is unchanged."""
-    values = {_GRID_CONNECTED_BOOL.get(v, v)
+    Real booleans (firmware 27.2.0) map to the same enum strings, so downstream
+    code is unchanged. Numeric 0/1 values are left as delivered - they don't
+    satisfy the components agreement check, so they stay unknown (None)."""
+    values = {_GRID_CONNECTED_BOOL[v] if isinstance(v, bool) else v
               for c in lookup(device_controller, ['components', 'msa']) or [] if isinstance(c, dict)
               for s in c.get('signals') or []
               if isinstance(s, dict) and s.get('name') == 'ISLAND_GridConnected'

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-* fix(tedapi): `ISLAND_GridConnected` is no longer null on gateway firmware 27.2.0, which sends the signal as a boolean instead of the enum text. The boolean maps to the existing enum strings so `vitals()` and `grid_status()` are unchanged downstream. True = connected is confirmed on a 27.2.0 gateway; False = islanded is inferred, not observed in an outage. Thank you @youzer-name for tracing the change to the boolean signal (#495)!
+* fix(tedapi): `ISLAND_GridConnected` is no longer null on gateway firmware 27.2.0, which sends the signal as a boolean instead of the enum text. The boolean maps to the existing enum strings so `vitals()` and `grid_status()` are unchanged downstream. True = connected is confirmed on a 27.2.0 gateway; False = islanded is inferred, not observed in an outage. Only real booleans map; numeric 0/1 values stay unknown. Thank you @youzer-name for tracing the change to the boolean signal (#495)!
 
 ## v0.28.2 - WiFi Re-tests and Firmware 27.2.0
 
