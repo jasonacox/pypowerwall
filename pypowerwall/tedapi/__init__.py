@@ -1951,7 +1951,9 @@ class TEDAPI:
                             signals = component['signals']
                             for signal in signals:
                                 if f'PCH_PvState_{n}' == signal['name']:
-                                    pv_state = signal['textValue']
+                                    state = signal.get('textValue')
+                                    if isinstance(state, str) and state:
+                                        pv_state = state
                                 elif f'PCH_PvVoltage{n}' == signal['name']:
                                     pv_voltage = signal['value'] if signal['value'] is not None and signal['value'] > 0 else 0
                                 elif f'PCH_PvCurrent{n}' == signal['name']:
