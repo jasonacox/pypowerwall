@@ -2,7 +2,7 @@
 
 ### Proxy t121 (unreleased)
 
-* `/pod` per-Powerwall energy fields no longer go null on firmware 27.2.0: null TEPOD vitals `POD_nom_*` values were overwriting the good `system_status.battery_blocks` values. A non-null vitals value still wins, as before (#226 in pypowerwall-server, reported by @youzer-name).
+* `/pod` per-Powerwall energy fields no longer go null on firmware 27.2.0: null TEPOD vitals `POD_nom_*` values were overwriting the good `system_status.battery_blocks` values. A non-null vitals value still wins, as before (jasonacox/pypowerwall-server#226, reported by @youzer-name).
 
 ### Proxy t120 (13 Dec 2026)
 
