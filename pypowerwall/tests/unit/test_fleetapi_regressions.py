@@ -193,3 +193,14 @@ class TestSimulatedVitalsAlerts:
     def test_on_grid_alert_present(self, tmp_path):
         vitals = self._vitals(tmp_path, island_status='on_grid')
         assert vitals['STSTSM--PN--SN']['alerts'] == ['SystemConnectedToGrid']
+
+
+def test_soe_missing_percentage_returns_none(tmp_path):
+    """battery_level() None must not become a raw 5% level."""
+    backend = PyPowerwallFleetAPI(email='test@example.com', authpath=str(tmp_path))
+    backend.fleet = MagicMock()
+    backend.fleet.battery_level.return_value = None
+    assert backend.get_api_system_status_soe() is None
+    # App-scale 0% is a real reading: raw 5% after the reserve scaling.
+    backend.fleet.battery_level.return_value = 0
+    assert backend.get_api_system_status_soe() == {'percentage': 5.0}

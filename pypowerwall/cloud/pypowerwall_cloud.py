@@ -807,7 +807,13 @@ class PyPowerwallCloud(PyPowerwallBase):
         if battery is None:
             data = None
         else:
-            percentage_charged = lookup(battery, ("response", "percentage_charged")) or 0
+            percentage_charged = lookup(battery, ("response", "percentage_charged"))
+            if isinstance(percentage_charged, bool) or \
+                    not isinstance(percentage_charged, (int, float)):
+                # No level reported (solar-only site, partial payload): say so
+                # instead of inventing one. The old "or 0" turned a missing
+                # level into a raw 5%, indistinguishable from an empty battery.
+                return None
             # percentage_charged is scaled to keep 5% buffer at bottom
             soe = (percentage_charged + (5 / 0.95)) * 0.95
             data = {
