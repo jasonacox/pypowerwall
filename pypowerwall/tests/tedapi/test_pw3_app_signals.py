@@ -105,6 +105,18 @@ class TestVitals:
         assert vitals[f"TEPOD--{EXPANSION_DIN}"]["BMS_kwhDischargeTotal"] == 812.5
         assert vitals[f"TEPINV--{FOLLOWER_DIN}"]["PCH_AcRealPowerSum"] == -370
 
+    def test_missing_ac_mode_text_preserves_other_vitals(self, api):
+        leader = json.loads(LEADER)
+        follower = json.loads(FOLLOWER)
+        leader["components"]["pch"][0]["signals"].append({"name": "PCH_AcMode"})
+        follower["components"]["pch"][0]["signals"].append(_text("PCH_AcMode", "AcMode_GridFollowing"))
+        vitals = _vitals_for(api, {LEADER_DIN: json.dumps(leader), FOLLOWER_DIN: json.dumps(follower)})
+        assert vitals[f"PVAC--{LEADER_DIN}"]["PVAC_State"] is None
+        assert vitals[f"TEPINV--{LEADER_DIN}"]["PINV_State"] is None
+        assert vitals[f"TEPINV--{LEADER_DIN}"]["PCH_AcRealPowerSum"] == 1690
+        assert vitals[f"PVAC--{FOLLOWER_DIN}"]["PVAC_State"] == "AcMode_GridFollowing"
+        assert vitals[f"TEPINV--{FOLLOWER_DIN}"]["PINV_State"] == "AcMode_GridFollowing"
+
     def test_battery_health_on_each_tepod(self, api):
         vitals = _vitals_for(api, {LEADER_DIN: LEADER, FOLLOWER_DIN: FOLLOWER})
         leader, expansion, follower = (vitals[f"TEPOD--{d}"] for d in (LEADER_DIN, EXPANSION_DIN, FOLLOWER_DIN))

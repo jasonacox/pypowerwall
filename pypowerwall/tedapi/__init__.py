@@ -1974,8 +1974,8 @@ class TEDAPI:
                                     response[f"PVAC--{pw_din}"]["PVAC_Pout"] = signal['value']
                                     response[f"TEPINV--{pw_din}"]["PINV_Pout"] = (signal['value'] or 0) / 1000
                                 elif 'PCH_AcMode' == signal['name']:
-                                    response[f"PVAC--{pw_din}"]["PVAC_State"] = signal['textValue']
-                                    response[f"TEPINV--{pw_din}"]["PINV_State"] = signal['textValue']
+                                    response[f"PVAC--{pw_din}"]["PVAC_State"] = signal.get('textValue')
+                                    response[f"TEPINV--{pw_din}"]["PINV_State"] = signal.get('textValue')
                         pv_power = pv_voltage * pv_current # Calculate power
                         response[f"PVAC--{pw_din}"][f"PVAC_PvState_{n}"] = pv_state
                         response[f"PVAC--{pw_din}"][f"PVAC_PVMeasuredVoltage_{n}"] = pv_voltage

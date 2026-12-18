@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-* fix(tedapi): keep Powerwall 3 vitals when a PV string state is null, missing or invalid. The affected string uses the same `Unknown` default as an absent signal.
+* fix(tedapi): keep Powerwall 3 vitals when a PV string state is null, missing or invalid, or when `PCH_AcMode` lacks `textValue`. The affected string defaults to `Unknown` and missing AC mode text leaves `PVAC_State` and `PINV_State` as `None`. Thanks @rtho782 (#498).
 
 ## v0.28.2 - WiFi Re-tests and Firmware 27.2.0
 
