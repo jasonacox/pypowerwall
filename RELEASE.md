@@ -1,5 +1,9 @@
 # RELEASE NOTES
 
+## Unreleased
+
+* fix: `set_operation()` (and `set_reserve()`) reject a non-finite, boolean or non-numeric reserve level before any write, returning `None` like the out-of-range path. A NaN level used to pass the 0-100 range check and be posted to the gateway as `backup_reserve_percent`, `True` was posted as a boolean, and a string level raised `TypeError` from the range comparison.
+
 ## v0.28.2 - WiFi Re-tests and Firmware 27.2.0
 
 Two TEDAPI fixes: a WiFi host (`wifi_host`) that stays unreachable no longer stalls v1r polling, and Powerwall 2 temperatures and most vitals should come back on gateway firmware 27.2.0 (not yet tested on one). Thank you @ChrisJ60 for the WiFi report and logs (jasonacox/pypowerwall-server#221), @jasonacox-sam for diagnosing it, @youzer-name for tracing the 27.2.0 change to `esCan.bus`, and @DMBlakeley for confirming the missing temperatures! (Patch bump: bug fixes only.)

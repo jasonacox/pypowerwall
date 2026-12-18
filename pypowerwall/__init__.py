@@ -101,6 +101,7 @@
 """
 import json
 import logging
+import math
 import os.path
 import re
 import sys
@@ -981,7 +982,16 @@ class Powerwall(object):
         Returns:
             Dictionary with operation results, if jsonformat is False, else a JSON string
         """
-        if level is not None and (level < 0 or level > 100):
+        # Reject non-numeric and non-finite levels before any write: NaN
+        # passes both range comparisons below, so without this check it
+        # was posted to the gateway as backup_reserve_percent, True was
+        # posted as a boolean, and a string raised TypeError instead of
+        # failing soft like the out-of-range path.
+        if level is not None and (
+                isinstance(level, bool)
+                or not isinstance(level, (int, float))
+                or not math.isfinite(level)
+                or level < 0 or level > 100):
             log.error("Level can be in range of 0 to 100 only.")
             return None
 

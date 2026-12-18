@@ -130,6 +130,15 @@ def test_alerts_with_vitals_and_fallback(pw):
 def test_set_operation_validation(pw):
     # Invalid level
     assert pw.set_operation(level=150) is None
+    # Non-finite, boolean and non-numeric levels are rejected before any
+    # write. NaN used to pass the range check and be posted as the
+    # backup reserve, True was posted as a boolean, and a string raised
+    # TypeError from the range comparison.
+    calls_before = len(pw.client.calls)
+    for level in (float('nan'), float('inf'), float('-inf'), True, '50'):
+        assert pw.set_operation(level=level) is None
+        assert pw.set_reserve(level) is None
+    assert len(pw.client.calls) == calls_before
     # Valid update
     resp = pw.set_operation(level=30, mode='backup')
     assert resp['ok'] is True
