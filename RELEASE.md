@@ -1,5 +1,9 @@
 # RELEASE NOTES
 
+## Unreleased
+
+* fix(tedapi): after a rate-limited v1r login (429/503), further logins pause for a cooldown (Retry-After when sane, else 60s) instead of re-logging-in on every request, and concurrent 401/403 responses now trigger a single re-login whose fresh token is shared. A wrong password keeps today's behavior (#501).
+
 ## v0.28.2 - WiFi Re-tests and Firmware 27.2.0
 
 Two TEDAPI fixes: a WiFi host (`wifi_host`) that stays unreachable no longer stalls v1r polling, and Powerwall 2 temperatures and most vitals should come back on gateway firmware 27.2.0 (not yet tested on one). Thank you @ChrisJ60 for the WiFi report and logs (jasonacox/pypowerwall-server#221), @jasonacox-sam for diagnosing it, @youzer-name for tracing the 27.2.0 change to `esCan.bus`, and @DMBlakeley for confirming the missing temperatures! (Patch bump: bug fixes only.)
