@@ -353,17 +353,27 @@ def _with_bus(controller):
         signals = _msa_signals(component, prefix)
         return dict.fromkeys(names, signals)
 
-    def solar(family, *names):
-        return [{'packagePartNumber': c.get('partNumber'), 'packageSerialNumber': c['serialNumber'],
-                 **blocks(c, f'{family}_', *names)}
-                for c in msa if any(v is not None for v in _msa_signals(c, f'{family}_').values())]
+    def solar(family):
+        # {serial: (part number, live signals)}, as the gateway may echo a name with no value
+        found = {}
+        for c in msa:
+            live = {k: v for k, v in _msa_signals(c, f'{family}_').items() if v is not None}
+            if live:
+                part, signals = found.get(c['serialNumber'], (c.get('partNumber'), {}))
+                found[c['serialNumber']] = part, {**live, **signals}
+        return found
 
     # PINV and POD entries line up with THC, as on the bus
     thc = _bus_devices(controller, 'THC')
     modules = _pw2_msa_module_pairing(msa, [t['packageSerialNumber'] for t in thc])
     pods = {c['serialNumber']: c for c in msa if _msa_family(c) == 'POD'}
     modules = [modules.get(t['packageSerialNumber'], {}) for t in thc]
-    pvac, pvs = solar('PVAC', 'PVAC_Status', 'PVAC_Logging'), solar('PVS', 'PVS_Status')
+    # Matched by serial, which Powerwall+ vitals share between the two. On a gateway
+    # with one of each they belong together anyway. A PVS without its inverter is left out.
+    pvac, pvs = solar('PVAC'), solar('PVS')
+    if pvac and pvs and all(len({c['serialNumber'] for c in msa if _msa_signals(c, prefix)}) == 1
+                            for prefix in ('PVAC_', 'PVS_')):
+        pvs = dict(zip(pvac, pvs.values()))
 
     sync = next(iter(_bus_devices(controller, 'SYNC')), {})
     gateway = {'signals': [s for c in msa if c['serialNumber'] == sync.get('packageSerialNumber')
@@ -372,8 +382,10 @@ def _with_bus(controller):
         'THC': thc,
         'PINV': [blocks(m, 'PINV_', 'PINV_Status', 'PINV_AcMeasurements', 'PINV_PowerCapability') for m in modules],
         'POD': [blocks(pods.get(m.get('serialNumber'), {}), 'POD_', 'POD_EnergyStatus') for m in modules],
-        'PVAC': pvac,
-        'PVS': pvs if len(pvs) == len(pvac) else [],
+        'PVAC': [{'packagePartNumber': part, 'packageSerialNumber': serial,
+                  'PVAC_Status': signals, 'PVAC_Logging': signals}
+                 for serial, (part, signals) in pvac.items()],
+        'PVS': [{'PVS_Status': pvs[serial][1]} if serial in pvs else None for serial in pvac],
         'SYNC': {**sync, **blocks(gateway, 'METER_X_', 'METER_X_AcMeasurements'),
                  **blocks(gateway, 'METER_Y_', 'METER_Y_AcMeasurements')},
         'ISLANDER': {**blocks(gateway, 'ISLAND_', 'ISLAND_AcMeasurements'),
@@ -1291,28 +1303,45 @@ class TEDAPI:
 
     def _fetch_controller(self) -> Optional[dict]:
         """One DeviceController read. A gateway that sends no esCan.bus is asked again
-        for the same values as msa signals, and only that way from then on.
+        for the same values as msa signals, and first that way from then on.
 
-        If that longer request fails, the normal reply is used, so it never costs a
-        value the normal request returns. A gateway that answers only the normal one
+        The longer request is optional: whenever it fails, the normal one answers the
+        same poll, so it never costs data. A gateway that answers only the normal one
         is asked again after NO_BUS_RETRY seconds, so a timeout doesn't slow every poll."""
-        data = None
-        if not self._no_bus:
-            data = self._fetch_query(QueryRole.DEVICE_CONTROLLER_FULL)
-            if (not _bus_missing(data) or self.tedapi_api_version == TEDAPIApiVersion.V2026_06
-                    or time.perf_counter() < self._no_bus_retry):
-                return data
-            log.debug("No esCan.bus from the gateway - requesting its values as msa signals")
-        longer = None
-        try:
-            longer = self._fetch_query(QueryRole.DEVICE_CONTROLLER_NO_BUS)
-        except Exception as e:  # WiFi raises on a timeout: keep the reply we have
-            log.error(f"Error fetching controller data without esCan.bus: {e}")
-        # After a failure the next poll starts with the normal request again
+        if self._no_bus:
+            longer = self._fetch_bus_signals()
+            self._no_bus = _bus_missing(longer)
+            return longer or self._fetch_query(QueryRole.DEVICE_CONTROLLER_FULL)
+        data = self._fetch_query(QueryRole.DEVICE_CONTROLLER_FULL)
+        if (not _bus_missing(data) or self.tedapi_api_version == TEDAPIApiVersion.V2026_06
+                or time.perf_counter() < self._no_bus_retry):
+            return data
+        log.debug("No esCan.bus from the gateway - requesting its values as msa signals")
+        longer = self._fetch_bus_signals()
         self._no_bus = _bus_missing(longer)
-        if not longer and data:
+        if not longer:
             self._no_bus_retry = time.perf_counter() + NO_BUS_RETRY
         return longer or data
+
+    def _fetch_bus_signals(self) -> Optional[dict]:
+        """The DEVICE_CONTROLLER_NO_BUS reply, or None if it failed or has no msa data.
+
+        A failure must not pause the other queries, so the cooldowns it started are
+        undone. A gateway that really is busy starts them again on the next one."""
+        cooldown = self.pwcooldown
+        with self._wifi_lock:
+            wifi = self.wifi_fail_count, self.wifi_cooldown, self.wifi_available
+        reply = None
+        try:
+            reply = self._fetch_query(QueryRole.DEVICE_CONTROLLER_NO_BUS)
+        except Exception as e:  # basic and bearer modes raise on a timeout
+            log.error(f"Error fetching controller data without esCan.bus: {e}")
+        if lookup(reply, ['components', 'msa']):
+            return reply
+        self.pwcooldown = cooldown
+        with self._wifi_lock:
+            self.wifi_fail_count, self.wifi_cooldown, self.wifi_available = wifi
+        return None
 
     def get_gateway_uptime(self, force=False) -> Optional[Dict[str, Any]]:
         """Backup Gateway uptime from SYNC_Uptime: {"uptime_ms", "gateway_time",
@@ -3459,9 +3488,16 @@ class TEDAPI:
         def calculate_dc_power(V, I):
             return None if V is None or I is None else V * I
 
+        def pv_state(connected):
+            if connected is None and rebuilt:
+                return None
+            return "PV_Active" if connected else "PV_Disabled"
+
         # status = self.get_status(force)
         config = self.get_config(force=force)
-        status = _with_bus(self.get_device_controller(force=force))
+        controller = self.get_device_controller(force=force)
+        status = _with_bus(controller)
+        rebuilt = status is not controller  # from msa signals: unknown stays None
 
         if not isinstance(status, dict) or not isinstance(config, dict):
             return None
@@ -3565,7 +3601,7 @@ class TEDAPI:
 
             pvs_name = f"PVS--{packagePartNumber}--{packageSerialNumber}"
             pvs_data = lookup(status, ['esCan', 'bus', 'PVS'])
-            if i < len(pvs_data):
+            if i < len(pvs_data) and not (rebuilt and pvs_data[i] is None):
                 pvs_data = pvs_data[i]
                 # Set String Connected states
                 string_a = lookup(pvs_data, ['PVS_Status', 'PVS_StringA_Connected'])
@@ -3573,10 +3609,10 @@ class TEDAPI:
                 string_c = lookup(pvs_data, ['PVS_Status', 'PVS_StringC_Connected'])
                 string_d = lookup(pvs_data, ['PVS_Status', 'PVS_StringD_Connected'])
                 # Set PVAC PvState based on PVS String Connected states
-                pvac[pvac_name]["PVAC_PvState_A"] = "PV_Active" if string_a else "PV_Disabled"
-                pvac[pvac_name]["PVAC_PvState_B"] = "PV_Active" if string_b else "PV_Disabled"
-                pvac[pvac_name]["PVAC_PvState_C"] = "PV_Active" if string_c else "PV_Disabled"
-                pvac[pvac_name]["PVAC_PvState_D"] = "PV_Active" if string_d else "PV_Disabled"
+                pvac[pvac_name]["PVAC_PvState_A"] = pv_state(string_a)
+                pvac[pvac_name]["PVAC_PvState_B"] = pv_state(string_b)
+                pvac[pvac_name]["PVAC_PvState_C"] = pv_state(string_c)
+                pvac[pvac_name]["PVAC_PvState_D"] = pv_state(string_d)
                 pvs[pvs_name] = {
                     "PVS_EnableOutput": None,
                     "PVS_SelfTestState": lookup(pvs_data, ['PVS_Status', 'PVS_SelfTestState']),
@@ -3598,7 +3634,9 @@ class TEDAPI:
                     }
                 }
             tesla_name = f"TESLA--{packagePartNumber}--{packageSerialNumber}"
-            if "solars" in config and i < len(config.get('solars', [{}])):
+            # solars lists inverters in bus order, which holds only if they all answered
+            if "solars" in config and i < len(config.get('solars', [{}])) and not (
+                    rebuilt and len(config['solars']) != num):
                 tesla_nameplate = config['solars'][i].get('power_rating_watts', None)
                 brand = config['solars'][i].get('brand', None)
             else:

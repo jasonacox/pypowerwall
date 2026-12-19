@@ -8,12 +8,13 @@ the gateway returns its PVAC_* and PVS_* signals on components with a serial.
 """
 import copy
 import json
+import time
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
-from pypowerwall.tedapi import NO_BUS_RETRY, TEDAPI, _with_bus
+from pypowerwall.tedapi import NO_BUS_RETRY, TEDAPI, _with_bus, tedapi_pb2
 from pypowerwall.tedapi import queries as q
 from pypowerwall.tedapi.queries import QueryRole
 from pypowerwall.tests.unit.test_tedapi_cached_fetch import make_tedapi
@@ -86,6 +87,13 @@ def _without_bus(data):
     return data
 
 
+def _inverter(serial, family, **values):
+    """One PVAC or PVS msa component as 27.2.0 sends it."""
+    values = {**(PVAC if family == "PVAC" else PVS), **values}
+    return {"partNumber": "1538100-00-F", "serialNumber": serial,
+            "signals": [_signal(k, v) for k, v in values.items()]}
+
+
 def _vitals(status):
     api = make_tedapi()
     with patch.object(TEDAPI, "get_config", return_value=copy.deepcopy(CONFIG)), \
@@ -93,6 +101,9 @@ def _vitals(status):
         vitals = api.vitals()
     vitals.pop("VITALS")
     return vitals
+
+
+FAILURES = [None, {}, {"esCan": {"bus": None}, "components": None}, TimeoutError("slow")]
 
 
 class TestRoundTrip:
@@ -131,13 +142,19 @@ class TestIncompleteReplies:
             assert vitals[f"TEPOD--{part}--PACKAGE_SERIAL_{n}"]["POD_nom_energy_remaining"] is None
             assert vitals[f"TEPINV--{part}--PACKAGE_SERIAL_{n}"]["PINV_Pout"] is None
 
-    def test_strings_left_out_when_inverters_do_not_line_up(self):
+    def test_another_pvs_is_not_taken_for_the_inverters(self):
         data = _without_bus(_with_solar())
-        data["components"]["msa"].append({"partNumber": "x", "serialNumber": "OTHER",
-                                          "signals": [_signal("PVS_vLL", 240.0)]})
+        data["components"]["msa"].insert(0, _inverter("OTHER", "PVS", PVS_vLL=111.0))
         vitals = _vitals(data)
-        assert vitals[f"PVAC--{SOLAR}"]["PVAC_Pout"] == 3120
-        assert not any(k.startswith("PVS--") for k in vitals)
+        assert vitals[f"PVS--{SOLAR}"]["PVS_vLL"] == 241.5
+        assert not any("OTHER" in device for device in vitals)
+
+    def test_another_devices_meter_is_not_the_gateways(self):
+        data = _without_bus(FIXTURE)
+        before = _vitals(data)
+        data["components"]["msa"].append({"partNumber": "x", "serialNumber": "REMOTE", "signals": [
+            _signal("METER_X_CTA_I", 99.0), _signal("ISLAND_VL1N_Main", 99.0)]})
+        assert _vitals(data) == before
 
     def test_inverter_without_values_is_left_out(self):
         data = _without_bus(FIXTURE)
@@ -165,8 +182,62 @@ class TestIncompleteReplies:
         assert _with_bus({"esCan": {"bus": None}, "components": components})["esCan"]["bus"]["PVAC"] == []
 
 
+class TestSeveralInverters:
+    """Two Powerwall+. The PVS of B has only string B connected."""
+    A = [("A", "PVAC", {}), ("A", "PVS", {})]
+    B_PVS = ("B", "PVS", {"PVS_StringA_Connected": False, "PVS_StringB_Connected": True, "PVS_vLL": 238.0})
+
+    def _run(self, parts, solars=None):
+        msa = [_inverter(serial, family, **values) for serial, family, values in parts]
+        with patch.dict(CONFIG, {"solars": solars} if solars else {}):
+            vitals = _vitals({"esCan": {"bus": None}, "components": {"msa": msa}})
+        return {k.split("--")[0] + k[-1]: v for k, v in vitals.items()}
+
+    @staticmethod
+    def _strings(vitals, serial):
+        return [vitals[f"PVAC{serial}"][f"PVAC_PvState_{x}"] for x in "ABCD"]
+
+    def test_each_gets_its_own_strings_in_any_order(self):
+        vitals = self._run([("A", "PVAC", {}), ("B", "PVAC", {}), self.B_PVS, ("A", "PVS", {})])
+        assert (vitals["PVSA"]["PVS_vLL"], vitals["PVSB"]["PVS_vLL"]) == (241.5, 238.0)
+        assert self._strings(vitals, "A") == ["PV_Active", "PV_Disabled", "PV_Active", "PV_Disabled"]
+        assert self._strings(vitals, "B") == ["PV_Disabled", "PV_Active", "PV_Active", "PV_Disabled"]
+
+    def test_a_missing_pvs_leaves_only_its_own_strings_unknown(self):
+        vitals = self._run([("A", "PVAC", {}), ("B", "PVAC", {}), self.B_PVS])
+        assert "PVSA" not in vitals and self._strings(vitals, "A") == [None] * 4
+        assert vitals["PVSB"]["PVS_vLL"] == 238.0 and vitals["PVACA"]["PVAC_Pout"] == 3120
+
+    def test_one_of_each_belong_together_whatever_the_serials(self):
+        vitals = self._run([("A", "PVAC", {}), self.B_PVS])
+        assert vitals["PVSA"]["PVS_vLL"] == 238.0
+
+    def test_silent_components_do_not_mix_up_two_inverters(self):
+        silent = [("A", "PVS", dict.fromkeys(PVS)), ("B", "PVAC", dict.fromkeys(PVAC))]
+        vitals = self._run([("A", "PVAC", {}), self.B_PVS] + silent)
+        assert "PVSA" not in vitals and self._strings(vitals, "A") == [None] * 4
+
+    def test_a_repeated_component_does_not_blank_the_first(self):
+        vitals = self._run(self.A + [("A", "PVAC", dict.fromkeys(PVAC, None) | {"PVAC_Vout": 240.0})])
+        assert vitals["PVACA"]["PVAC_Pout"] == 3120
+
+    def test_unknown_string_state_is_none(self):
+        vitals = self._run([("A", "PVAC", {}), ("A", "PVS", {"PVS_StringA_Connected": None})])
+        assert self._strings(vitals, "A") == [None, "PV_Disabled", "PV_Active", "PV_Disabled"]
+
+    def test_nameplate_only_when_every_inverter_answers(self):
+        solars = [{"power_rating_watts": 7600}, {"power_rating_watts": 3800}]
+
+        def rating(vitals, serial):
+            return vitals[f"TESLA{serial}"]["pvInverterAttributes"]["nameplateRealPowerW"]
+        both = self._run(self.A + [("B", "PVAC", {}), self.B_PVS], solars)
+        assert (rating(both, "A"), rating(both, "B")) == (7600, 3800)
+        assert rating(self._run([("B", "PVAC", {}), self.B_PVS], solars), "B") is None
+
+
 class TestWhenItIsRequested:
-    BUS, NO_BUS = {"esCan": {"bus": {}}}, {"esCan": {"bus": None}}
+    MSA = {"components": {"msa": [{"serialNumber": "S", "signals": []}]}}
+    BUS, NO_BUS = {"esCan": {"bus": {}}, **MSA}, {"esCan": {"bus": None}, **MSA}
 
     def _reads(self, replies, api=None, count=None):
         api, roles = api or make_tedapi(), []
@@ -196,7 +267,7 @@ class TestWhenItIsRequested:
         roles, _ = self._reads([self.NO_BUS, self.NO_BUS, self.BUS, self.BUS], count=3)
         assert roles == [full, longer, longer, full]
 
-    @pytest.mark.parametrize("failure", [None, {}, TimeoutError("slow")])
+    @pytest.mark.parametrize("failure", FAILURES)
     def test_a_failed_longer_query_never_costs_the_normal_reply(self, failure):
         full, longer = QueryRole.DEVICE_CONTROLLER_FULL, QueryRole.DEVICE_CONTROLLER_NO_BUS
         roles, results = self._reads([self.NO_BUS, failure, self.NO_BUS, self.NO_BUS], count=3)
@@ -211,12 +282,17 @@ class TestWhenItIsRequested:
         roles, _ = self._reads([self.NO_BUS] * 3, api=api, count=2)
         assert roles == [full, longer, longer]
 
-    @pytest.mark.parametrize("failure", [None, {}, TimeoutError("slow")])
-    def test_one_lost_reply_is_recovered_on_the_next_poll(self, failure):
+    @pytest.mark.parametrize("failure", FAILURES)
+    def test_the_normal_query_answers_when_the_longer_one_stops(self, failure):
         full, longer = QueryRole.DEVICE_CONTROLLER_FULL, QueryRole.DEVICE_CONTROLLER_NO_BUS
-        roles, results = self._reads([self.NO_BUS, self.NO_BUS, failure, self.NO_BUS, self.NO_BUS], count=3)
-        assert roles == [full, longer, longer, full, longer]
-        assert results == [self.NO_BUS, None, self.NO_BUS]
+        replies = [self.NO_BUS, self.NO_BUS, failure, self.NO_BUS, self.NO_BUS, self.NO_BUS]
+        roles, results = self._reads(replies, count=3)
+        assert roles == [full, longer, longer, full, full, longer]
+        assert results == [self.NO_BUS] * 3
+
+    def test_empty_reply_keeps_its_shape(self):
+        _, results = self._reads([self.NO_BUS, self.NO_BUS, {}, {}], count=2)
+        assert results == [self.NO_BUS, {}]
 
     def test_not_under_v2026_06(self):
         api = make_tedapi()
@@ -236,3 +312,48 @@ class TestWhenItIsRequested:
     def test_every_bus_value_vitals_reads_is_requested(self):
         text = q.get_query(QueryRole.DEVICE_CONTROLLER_FULL).text
         assert not [n for n in NAMES if n not in text]
+
+
+class TestAFailureStaysPrivate:
+    """Through the real transports: the optional request must not pause the others."""
+    NORMAL = {"control": {}, **TestWhenItIsRequested.NO_BUS}
+
+    def _post(self, refuse):
+        def post(url, data=None, **_):
+            longer = data.count(b"PVS_vLL") > 1     # in every query's text; here also in its variables
+            if longer and isinstance(refuse, Exception):
+                raise refuse
+            message = tedapi_pb2.Message()
+            message.message.payload.recv.text = json.dumps(self.NORMAL)
+            return Mock(status_code=refuse if longer else 200, content=message.SerializeToString())
+        return Mock(side_effect=post)
+
+    @pytest.mark.parametrize("refuse", [429, 503, 500, TimeoutError("slow")])
+    @pytest.mark.parametrize("known", [False, True])
+    def test_wifi_mode(self, refuse, known):
+        api = make_tedapi()
+        api.session, api._no_bus = Mock(post=self._post(refuse)), known
+        for _ in range(3):
+            assert api.get_device_controller() == self.NORMAL
+            assert api.get_status() == self.NORMAL
+            api.pwcachetime.clear()
+        # The longer request once, or once more if it had worked before, then it waits
+        assert api.session.post.call_count == 7 + known
+        assert api.pwcooldown == 0
+
+    @pytest.mark.parametrize("refuse", [429, 500, TimeoutError("slow")])
+    def test_v1r_on_its_wifi_failover(self, refuse):
+        api = make_tedapi()
+        api.v1r = api.lan_failed = api.wifi_available = True
+        api.lan_recover_after = time.time() + 999
+        api.wifi_host, api.wifi_session = "wifi", Mock(post=self._post(refuse))
+        assert api.get_device_controller() == self.NORMAL
+        assert api.get_status() == self.NORMAL
+        assert (api.wifi_available, api.wifi_cooldown, api.wifi_fail_count) == (True, 0, 0)
+
+    def test_a_gateway_that_is_busy_still_gets_its_pause(self):
+        api = make_tedapi()
+        api.session = Mock(post=Mock(return_value=Mock(status_code=429)))
+        api._no_bus = True
+        assert api.get_device_controller() is None
+        assert api.pwcooldown > time.perf_counter()
