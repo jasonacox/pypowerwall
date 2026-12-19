@@ -1,6 +1,7 @@
 import base64
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -809,7 +810,9 @@ class PyPowerwallCloud(PyPowerwallBase):
         else:
             percentage_charged = lookup(battery, ("response", "percentage_charged"))
             if isinstance(percentage_charged, bool) or \
-                    not isinstance(percentage_charged, (int, float)):
+                    not isinstance(percentage_charged, (int, float)) or \
+                    (isinstance(percentage_charged, float)
+                     and not math.isfinite(percentage_charged)):
                 # No level reported (solar-only site, partial payload): say so
                 # instead of inventing one. The old "or 0" turned a missing
                 # level into a raw 5%, indistinguishable from an empty battery.

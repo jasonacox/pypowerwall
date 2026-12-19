@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import os
 import time
 from typing import Optional, Union
@@ -406,7 +407,9 @@ class PyPowerwallFleetAPI(PyPowerwallBase):
         force = kwargs.get('force', False)
         percentage_charged = self.fleet.battery_level(force=force)
         if isinstance(percentage_charged, bool) or \
-                not isinstance(percentage_charged, (int, float)):
+                not isinstance(percentage_charged, (int, float)) or \
+                (isinstance(percentage_charged, float)
+                 and not math.isfinite(percentage_charged)):
             # No level reported: return None rather than a raw 5% that looks
             # like an empty battery (the old "or 0" did that).
             return None

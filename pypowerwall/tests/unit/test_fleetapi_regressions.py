@@ -201,6 +201,9 @@ def test_soe_missing_percentage_returns_none(tmp_path):
     backend.fleet = MagicMock()
     backend.fleet.battery_level.return_value = None
     assert backend.get_api_system_status_soe() is None
+    for value in (float('nan'), float('inf'), float('-inf')):
+        backend.fleet.battery_level.return_value = value
+        assert backend.get_api_system_status_soe() is None
     # App-scale 0% is a real reading: raw 5% after the reserve scaling.
     backend.fleet.battery_level.return_value = 0
     assert backend.get_api_system_status_soe() == {'percentage': 5.0}

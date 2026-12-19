@@ -428,6 +428,9 @@ class TestSoeMissingPercentage:
         {'response': {'percentage_charged': None}},
         {'response': None},
         {},
+        {'response': {'percentage_charged': float('nan')}},
+        {'response': {'percentage_charged': float('inf')}},
+        {'response': {'percentage_charged': float('-inf')}},
     ])
     def test_missing_percentage_returns_none(self, cloud, battery):
         with patch.object(cloud, 'get_battery', return_value=battery):
