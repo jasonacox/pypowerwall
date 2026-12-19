@@ -1,8 +1,11 @@
 # RELEASE NOTES
 
-## Unreleased
+## v0.28.4 - Strings and Inverter Power Back on Firmware 27.2.0
 
-* fix(tedapi): solar strings, inverter power, per-Powerwall energy, and grid voltage, frequency and meter readings are back in `vitals()` on gateway firmware 27.2.0, which no longer sends `esCan.bus`. pypowerwall asks for the same values another way, only when the bus is missing, so nothing changes on other firmware. Device alerts that came with the bus stay empty. Checked on a Powerwall 3 with the bus removed from a live reply and on a recorded Powerwall 2 reply; not yet tested on a 27.2.0 gateway. Thanks @DMBlakeley and @youzer-name for the gateway output that showed where the data went (#503).
+Solar strings, inverter power, per-Powerwall energy and grid readings are back in `vitals()` on gateway firmware 27.2.0. Other firmware is unchanged. Not yet tested on a 27.2.0 gateway, so if you run it, please tell us how it looks in #503. Thank you @DMBlakeley and @youzer-name: your gateway output showed that the data was still there! (Patch bump: bug fix only.)
+
+* fix(tedapi): solar strings, inverter power, per-Powerwall energy, and grid voltage, frequency and meter readings are back in `vitals()` on gateway firmware 27.2.0, which no longer sends `esCan.bus`. pypowerwall requests the same values as `components.msa` signals, only when the bus is missing. If that request fails, the normal one still answers the same poll, and it is tried again after 5 minutes. Values that can't be tied to one device stay `None`. Still missing on 27.2.0: device alerts that came with the bus, and site voltage and current in `/api/meters/aggregates`. Checked on a Powerwall 3 with the bus removed from a live reply, and on a recorded Powerwall 2 reply (#503).
+* Library version bumped to `0.28.4`
 
 ## v0.28.3 - Firmware 26.42.2 and 27.2.0 Fixes
 
