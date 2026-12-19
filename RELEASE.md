@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* fix(tedapi): keep Powerwall 3 vitals when a PV string state is null, missing or invalid, or when `PCH_AcMode` lacks `textValue`. The affected string defaults to `Unknown` and missing AC mode text leaves `PVAC_State` and `PINV_State` as `None`. Thanks @rtho782 (#498).
 * fix(tedapi): `ISLAND_GridConnected` is no longer null on gateway firmware 27.2.0, which sends the signal as a boolean instead of the enum text. The boolean maps to the existing enum strings so `vitals()` and `grid_status()` are unchanged downstream. True = connected is confirmed on a 27.2.0 gateway; False = islanded is inferred, not observed in an outage. Only real booleans map; numeric 0/1 values stay unknown. Thank you @youzer-name for tracing the change to the boolean signal (#495)!
 
 ## v0.28.2 - WiFi Re-tests and Firmware 27.2.0
