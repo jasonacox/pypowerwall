@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 import os
 import time
 from typing import Optional, Union
@@ -404,7 +405,14 @@ class PyPowerwallFleetAPI(PyPowerwallBase):
 
     def get_api_system_status_soe(self, **kwargs) -> Optional[Union[dict, list, str, bytes]]:
         force = kwargs.get('force', False)
-        percentage_charged = self.fleet.battery_level(force=force) or 0
+        percentage_charged = self.fleet.battery_level(force=force)
+        if isinstance(percentage_charged, bool) or \
+                not isinstance(percentage_charged, (int, float)) or \
+                (isinstance(percentage_charged, float)
+                 and not math.isfinite(percentage_charged)):
+            # No level reported: return None rather than a raw 5% that looks
+            # like an empty battery (the old "or 0" did that).
+            return None
         # battery_level() returns Tesla App scale (0–100% of usable capacity);
         # convert to raw physical percentage so level(scale=False) returns the
         # actual level and level(scale=True) correctly derives the app value.

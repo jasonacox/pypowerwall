@@ -418,3 +418,26 @@ class TestSimulatedVitalsAlerts:
         pw.client.poll.return_value = None  # no grid_status augmentation
         alerts = pw.alerts()
         assert '' not in alerts
+
+
+class TestSoeMissingPercentage:
+    """A missing percentage_charged must not become a raw 5% level."""
+
+    @pytest.mark.parametrize('battery', [
+        {'response': {}},
+        {'response': {'percentage_charged': None}},
+        {'response': None},
+        {},
+        {'response': {'percentage_charged': float('nan')}},
+        {'response': {'percentage_charged': float('inf')}},
+        {'response': {'percentage_charged': float('-inf')}},
+    ])
+    def test_missing_percentage_returns_none(self, cloud, battery):
+        with patch.object(cloud, 'get_battery', return_value=battery):
+            assert cloud.get_api_system_status_soe() is None
+
+    def test_zero_percentage_is_still_a_level(self, cloud):
+        # App-scale 0% is a real reading: raw 5% after the reserve scaling.
+        with patch.object(cloud, 'get_battery',
+                          return_value={'response': {'percentage_charged': 0}}):
+            assert cloud.get_api_system_status_soe() == {'percentage': 5.0}
