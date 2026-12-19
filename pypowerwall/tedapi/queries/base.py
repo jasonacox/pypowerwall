@@ -12,6 +12,7 @@ class QueryRole(str, Enum):
     JSON files (and against plain strings passed from older callers)."""
     DEVICE_CONTROLLER_BASIC = "device_controller_basic"   # get_status()
     DEVICE_CONTROLLER_FULL = "device_controller_full"     # get_device_controller()
+    DEVICE_CONTROLLER_NO_BUS = "device_controller_no_bus"  # the same, when esCan.bus is null (V2024_06)
     COMPONENTS = "components"                              # get_components / pw3_vitals / battery_block
 
     def __str__(self) -> str:
