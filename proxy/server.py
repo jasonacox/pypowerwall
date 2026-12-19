@@ -174,7 +174,7 @@ from pypowerwall.fleetapi.exceptions import (
     PyPowerwallFleetAPIInvalidPayload,
 )
 
-BUILD = "t120"
+BUILD = "t121"
 ALLOWLIST = [
     "/api/status",
     "/api/site_info/site_name",
@@ -2253,15 +2253,19 @@ class Handler(BaseHTTPRequestHandler):
                         pod["PW%d_POD_available_dischg_power" % idx] = get_value(
                             v, "POD_available_dischg_power"
                         )
-                        pod["PW%d_POD_nom_energy_remaining" % idx] = get_value(
-                            v, "POD_nom_energy_remaining"
-                        )
-                        pod["PW%d_POD_nom_energy_to_be_charged" % idx] = get_value(
-                            v, "POD_nom_energy_to_be_charged"
-                        )
-                        pod["PW%d_POD_nom_full_pack_energy" % idx] = get_value(
-                            v, "POD_nom_full_pack_energy"
-                        )
+                        # Energy values from vitals overwrite system_status
+                        # values per old proxy behavior - but a null vitals
+                        # value (firmware 27.2.0 TEPOD blocks report null
+                        # POD_nom_*) must not wipe the good
+                        # system_status.battery_blocks values (#226).
+                        for key in (
+                            "POD_nom_energy_remaining",
+                            "POD_nom_energy_to_be_charged",
+                            "POD_nom_full_pack_energy",
+                        ):
+                            value = get_value(v, key)
+                            if value is not None:
+                                pod["PW%d_%s" % (idx, key)] = value
                         idx = idx + 1
                 # Note: Expansion packs are now included in vitals() as TEPOD entries,
                 # so they're automatically picked up by the loop above.

@@ -135,7 +135,7 @@ def test_set_operation_validation(pw):
     # backup reserve, True was posted as a boolean, and a string raised
     # TypeError from the range comparison.
     calls_before = len(pw.client.calls)
-    for level in (float('nan'), float('inf'), float('-inf'), True, '50'):
+    for level in (float('nan'), float('inf'), float('-inf'), True, '50', 10 ** 1000):
         assert pw.set_operation(level=level) is None
         assert pw.set_reserve(level) is None
     assert len(pw.client.calls) == calls_before

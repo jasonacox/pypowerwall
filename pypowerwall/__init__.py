@@ -118,7 +118,7 @@ def _release_tuple(version_string):
 # Single source of truth for the package version — keep this a plain literal.
 # pyproject.toml reads it at build time via [tool.setuptools.dynamic]
 # (attr:), which parses this file without importing it.
-__version__ = version = "0.28.2"
+__version__ = version = "0.28.3"
 version_tuple = _release_tuple(__version__)
 __author__ = 'jasonacox'
 
@@ -982,15 +982,11 @@ class Powerwall(object):
         Returns:
             Dictionary with operation results, if jsonformat is False, else a JSON string
         """
-        # Reject non-numeric and non-finite levels before any write: NaN
-        # passes both range comparisons below, so without this check it
-        # was posted to the gateway as backup_reserve_percent, True was
-        # posted as a boolean, and a string raised TypeError instead of
-        # failing soft like the out-of-range path.
+        # NaN passes both range comparisons, so check for a finite number first.
         if level is not None and (
                 isinstance(level, bool)
                 or not isinstance(level, (int, float))
-                or not math.isfinite(level)
+                or (isinstance(level, float) and not math.isfinite(level))
                 or level < 0 or level > 100):
             log.error("Level can be in range of 0 to 100 only.")
             return None
