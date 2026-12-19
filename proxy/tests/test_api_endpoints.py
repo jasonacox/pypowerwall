@@ -571,3 +571,62 @@ class TestBackendRoutesNoClient(BaseDoGetTest):
             self.handler.send_response.assert_called_with(HTTPStatus.OK)
             data = json.loads(self.get_written_text())
             self.assertIn('error', data)
+
+    @common_patches
+    @patch('proxy.server.pw')
+    @patch('proxy.server.safe_pw_call')
+    def test_pod_keeps_system_status_energy_when_vitals_null(
+        self, proxystats_lock, mock_safe_pw_call, mock_pw
+    ):
+        """Null TEPOD vitals POD_nom_* must not wipe battery_blocks values (#226)"""
+        with patch.dict('proxy.server._performance_cache', {}, clear=True):
+            self.handler.path = "/pod"
+
+            def safe_pw_call_side_effect(*args, **kwargs):
+                if args[0] == mock_pw.system_status:
+                    return {
+                        'battery_blocks': [
+                            {
+                                'PackageSerialNumber': 'SN001',
+                                'nominal_energy_remaining': 7143,
+                                'nominal_full_pack_energy': 13758,
+                            },
+                            {
+                                'PackageSerialNumber': 'SN002',
+                                'nominal_energy_remaining': 1,
+                                'nominal_full_pack_energy': 2,
+                            },
+                        ],
+                        'nominal_full_pack_energy': 41112,
+                        'nominal_energy_remaining': 21634,
+                    }
+                elif args[0] == mock_pw.vitals:
+                    return {
+                        # firmware 27.2.0 shape: null POD_nom_* values
+                        'TEPOD1': {
+                            'POD_nom_energy_remaining': None,
+                            'POD_nom_energy_to_be_charged': None,
+                            'POD_nom_full_pack_energy': None,
+                        },
+                        # non-null vitals values still win
+                        'TEPOD2': {
+                            'POD_nom_energy_remaining': 7155,
+                            'POD_nom_energy_to_be_charged': 100,
+                            'POD_nom_full_pack_energy': 13694,
+                        },
+                    }
+                return None
+
+            mock_safe_pw_call.side_effect = safe_pw_call_side_effect
+
+            self.handler.do_GET()
+
+            data = json.loads(self.get_written_text())
+            # PW1: null vitals dropped - system_status values kept
+            self.assertEqual(data['PW1_POD_nom_energy_remaining'], 7143)
+            self.assertEqual(data['PW1_POD_nom_full_pack_energy'], 13758)
+            self.assertIsNone(data['PW1_POD_nom_energy_to_be_charged'])
+            # PW2: non-null vitals values still overwrite
+            self.assertEqual(data['PW2_POD_nom_energy_remaining'], 7155)
+            self.assertEqual(data['PW2_POD_nom_energy_to_be_charged'], 100)
+            self.assertEqual(data['PW2_POD_nom_full_pack_energy'], 13694)
