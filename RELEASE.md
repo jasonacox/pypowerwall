@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-* fix(tedapi): after a rate-limited v1r login (429/503), further logins pause for a cooldown (Retry-After when sane, else 60s) instead of re-logging-in on every request, and concurrent 401/403 responses now trigger a single re-login whose fresh token is shared. A wrong password keeps today's behavior (#501).
+* fix(tedapi): after a rate-limited v1r login (429/503), further logins pause for a cooldown (Retry-After when sane, else 60s) instead of re-logging-in on every request, and concurrent 401/403 responses now trigger a single re-login whose fresh token is shared. A wrong password keeps today's behavior. Thanks @jakekeeys for the logs that showed it (#501, #502).
 
 ## v0.28.2 - WiFi Re-tests and Firmware 27.2.0
 

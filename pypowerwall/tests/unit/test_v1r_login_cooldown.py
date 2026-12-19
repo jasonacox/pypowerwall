@@ -144,21 +144,67 @@ class TestSingleFlightRelogin:
         assert results == {0: {'soe': 75}, 1: {'soe': 75}}
         assert len(login_posts) == 1
 
-    def test_waiting_thread_uses_new_token_not_second_login(self):
+    def test_late_401_reuses_a_login_that_already_finished(self):
+        # Both requests leave with the stale token, but B's 401 arrives after A
+        # has logged in and released the lock.
         t = _transport()
         t.token = 'stale'
-        calls = []
+        b_sent, a_done, logins = threading.Event(), threading.Event(), []
 
         def post(url, **kwargs):
-            if 'login' in url:
-                calls.append('login')
-                return _response(HTTPStatus.OK, {'token': 'fresh'})
+            logins.append(url)
+            return _response(HTTPStatus.OK, {'token': 'fresh'})
+
+        def get(url, headers=None, timeout=None):
+            if headers.get('Authorization') == 'Bearer fresh':
+                return _response(HTTPStatus.OK, {'soe': 75})
+            if threading.current_thread().name == 'B':
+                b_sent.set()
+                assert a_done.wait(5)
+            else:
+                assert b_sent.wait(5)
             return _response(HTTPStatus.UNAUTHORIZED)
 
         t.session.post.side_effect = post
+        t.session.get.side_effect = get
+        results = {}
 
-        # First re-login bumps the epoch
-        assert t._relogin(0) is True
-        # A thread that recorded the OLD epoch after waiting: uses token, no login
-        assert t._relogin(0) is True
-        assert calls == ['login']
+        def worker():
+            name = threading.current_thread().name
+            results[name] = t.api_get('/api/system_status/soe')
+            if name == 'A':
+                a_done.set()
+
+        threads = [threading.Thread(target=worker, name=n) for n in 'AB']
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(10)
+        assert results == {'A': {'soe': 75}, 'B': {'soe': 75}}
+        assert len(logins) == 1
+
+    def test_waiting_threads_share_a_failed_login(self):
+        # Otherwise each waiter repeats the timeout, one after the other.
+        t = _transport()
+        t.token = 'stale'
+        barrier, logins = threading.Barrier(4), []
+
+        def post(url, **kwargs):
+            logins.append(url)
+            time.sleep(0.05)
+            raise OSError('timed out')
+
+        def get(url, **kwargs):
+            barrier.wait(5)
+            return _response(HTTPStatus.UNAUTHORIZED)
+
+        t.session.post.side_effect = post
+        t.session.get.side_effect = get
+        results = []
+        threads = [threading.Thread(target=lambda: results.append(t.api_get('/x'))) for _ in range(4)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join(10)
+        assert results == [None] * 4
+        assert len(logins) == 1

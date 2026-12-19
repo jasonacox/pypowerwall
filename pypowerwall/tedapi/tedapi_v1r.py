@@ -145,6 +145,12 @@ def _parse_retry_after(headers) -> Optional[float]:
 class TEDAPIv1r:
     """RSA-signed transport for Powerwall /tedapi/v1r endpoint."""
 
+    # Login state, written only under _login_guard(). Class-level defaults, as
+    # some callers build the transport without __init__.
+    _login_cooldown_until = 0.0  # time.monotonic() deadline
+    _login_count = 0             # login attempts so far
+    _login_ok = False            # result of the last one
+
     def __init__(self, host: str, password: str, rsa_key_path: str,
                  timeout: int = 5, poolmaxsize: int = 10) -> None:
         self.host = host
@@ -162,12 +168,6 @@ class TEDAPIv1r:
         # Guards the flag transitions above (check-then-set from concurrent
         # post_v1r calls); never held across a network call.
         self._flag_lock = threading.Lock()
-        # Serializes re-logins so concurrent 401/403 responses trigger one
-        # login (single-flight); waiting threads reuse the new token.
-        self._login_lock = threading.Lock()
-        # Login cooldown state, guarded by _login_lock:
-        self._login_cooldown_until = 0.0   # time.monotonic() deadline
-        self._token_epoch = 0              # bumped on every successful login
 
         # Load RSA private key
         from cryptography.hazmat.primitives import serialization
@@ -225,26 +225,33 @@ class TEDAPIv1r:
         session.verify = False
         return session
 
-    def _lazy_login_state(self) -> None:
-        """Create login lock/cooldown state on transports built without
-        __init__ (tests, direct __new__ construction)."""
-        self.__dict__.setdefault('_login_lock', threading.Lock())
-        self.__dict__.setdefault('_login_cooldown_until', 0.0)
-        self.__dict__.setdefault('_token_epoch', 0)
+    def _login_guard(self) -> threading.Lock:
+        """The lock that serializes logins (created on first use)."""
+        return self.__dict__.setdefault('_login_lock', threading.Lock())
 
     def login(self) -> bool:
-        """Login via POST /api/login/Basic to get Bearer token."""
-        self._lazy_login_state()
-        with self._login_lock:
+        """Login via POST /api/login/Basic to get Bearer token. Skipped, returning
+        False, during the cooldown after a rate-limited login."""
+        with self._login_guard():
             return self._login_locked()
 
     def _login_locked(self) -> bool:
-        """login() body; the caller must hold _login_lock.
+        """login() for a caller that holds _login_guard()."""
+        self._login_ok = self._attempt_login()
+        self._login_count += 1
+        return self._login_ok
 
-        After a rate-limited login (429/503), further logins are skipped
-        until the cooldown (Retry-After when sane, else 60s) expires, so a
-        struggling gateway isn't hammered with logins on every request
-        (#501). The cooldown start is logged once, not per request."""
+    def _relogin(self, login_count: int) -> bool:
+        """Login after a 401/403, once for all requests that were in flight.
+
+        ``login_count`` is _login_count from before the request was sent: if it has
+        changed since, another thread has logged in and its result is returned."""
+        with self._login_guard():
+            if self._login_count != login_count:
+                return self._login_ok
+            return self._login_locked()
+
+    def _attempt_login(self) -> bool:
         now = time.monotonic()
         if now < self._login_cooldown_until:
             log.debug("v1r login skipped: rate-limit cooldown active "
@@ -269,34 +276,16 @@ class TEDAPIv1r:
                             "for %.0fs", r.status_code, cooldown)
                 return False
             if r.status_code != 200:
-                # A wrong password (401 from login) keeps today's behavior
-                # and message - no cooldown.
                 log.error(f"v1r login failed ({r.status_code}): {r.text}")
                 return False
             data = r.json()
             self.token = data.get("token")
-            # A successful login clears any cooldown and bumps the token
-            # generation so re-login waiters can tell a login happened.
             self._login_cooldown_until = 0.0
-            self._token_epoch += 1
             log.debug(f"v1r login successful, token: [redacted] (len={len(self.token) if self.token else 0})")
             return True
         except Exception as e:
             log.error(f"v1r login error: {e}")
             return False
-
-    def _relogin(self, epoch: int) -> bool:
-        """Re-login for a 401/403 caller (single-flight).
-
-        The caller records self._token_epoch before calling. If another
-        thread already logged in while this one waited on the lock, that
-        login's token is used instead of logging in again. Returns True
-        when a usable token is available (#501)."""
-        self._lazy_login_state()
-        with self._login_lock:
-            if self._token_epoch != epoch:
-                return bool(self.token)
-            return self._login_locked()
 
     def get_din(self) -> Optional[str]:
         """Get DIN via GET /tedapi/din with Bearer auth."""
@@ -428,13 +417,14 @@ class TEDAPIv1r:
         url = f'https://{self.host}/tedapi/v1r'
         headers = {'Content-Type': 'application/octet-stream'}
 
+        login_count = self._login_count
         try:
             payload = self._signed_payload(envelope_bytes, din)
             r = self.session.post(url, data=payload, headers=headers,
                                   timeout=self.timeout)
             if r.status_code == 401 or r.status_code == 403:
                 log.warning(f"v1r auth error ({r.status_code}), attempting re-login")
-                if self._relogin(getattr(self, '_token_epoch', 0)):
+                if self._relogin(login_count):
                     # Retry once after re-login, re-signed: the signature
                     # expires 12s after signing and the first attempt plus
                     # the login can take longer than that.
@@ -859,6 +849,7 @@ class TEDAPIv1r:
             Parsed JSON response dict, or None on error.
         """
         url = f'https://{self.host}{path}'
+        login_count = self._login_count  # before reading the token
         headers = {}
         if self.token:
             headers['Authorization'] = f'Bearer {self.token}'
@@ -866,7 +857,7 @@ class TEDAPIv1r:
             r = self.session.get(url, headers=headers, timeout=self.timeout)
             if r.status_code in (401, 403):
                 log.warning(f"v1r api_get auth error ({r.status_code}), attempting re-login")
-                if self._relogin(getattr(self, '_token_epoch', 0)):
+                if self._relogin(login_count):
                     headers['Authorization'] = f'Bearer {self.token}'
                     r = self.session.get(url, headers=headers, timeout=self.timeout)
                 else:
