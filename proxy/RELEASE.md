@@ -1,7 +1,8 @@
 ## pyPowerwall Proxy Release Notes
 
-### Proxy t121 (unreleased)
+### Proxy t121 (18 Dec 2026)
 
+* Upgraded to pyPowerwall v0.28.3 - see the library release notes. Powerwall 3 vitals survive a blank solar string reading (seen on gateway firmware 26.42.2), the off-grid status is read again on 27.2.0, and a rate-limited v1r login is followed by a pause instead of a login with every request.
 * `/pod` per-Powerwall energy fields no longer go null on firmware 27.2.0: null TEPOD vitals `POD_nom_*` values were overwriting the good `system_status.battery_blocks` values. A non-null vitals value still wins, as before (jasonacox/pypowerwall-server#226, reported by @youzer-name).
 
 ### Proxy t120 (13 Dec 2026)
