@@ -1,5 +1,9 @@
 # RELEASE NOTES
 
+## Unreleased
+
+* fix: set_operation() and set_reserve() reject a non-finite, boolean or non-numeric reserve level before any write, returning None like the out-of-range path. Thanks @amazon-yu (#499).
+
 ## v0.28.3 - Firmware 26.42.2 and 27.2.0 Fixes
 
 Fixes for what recent gateway firmware changed. On 26.42.2, one blank solar string reading no longer drops every Powerwall 3 vital, and a gateway that limits logins is left alone for a while instead of getting a new login with every request. On 27.2.0, the grid connection signal is read again, so an outage no longer leaves the grid status unknown. Thank you @rtho782 for a first contribution that came with proof from a live gateway, @youzer-name for tracing the 27.2.0 signal, @jakekeeys for the logs that showed the login problem, and @jasonacox-sam for three of the fixes! (Patch bump: bug fixes only.)

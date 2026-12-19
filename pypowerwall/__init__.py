@@ -101,6 +101,7 @@
 """
 import json
 import logging
+import math
 import os.path
 import re
 import sys
@@ -981,7 +982,12 @@ class Powerwall(object):
         Returns:
             Dictionary with operation results, if jsonformat is False, else a JSON string
         """
-        if level is not None and (level < 0 or level > 100):
+        # NaN passes both range comparisons, so check for a finite number first.
+        if level is not None and (
+                isinstance(level, bool)
+                or not isinstance(level, (int, float))
+                or (isinstance(level, float) and not math.isfinite(level))
+                or level < 0 or level > 100):
             log.error("Level can be in range of 0 to 100 only.")
             return None
 
