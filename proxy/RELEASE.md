@@ -1,5 +1,9 @@
 ## pyPowerwall Proxy Release Notes
 
+### Proxy t121 (unreleased)
+
+* `/pod` per-Powerwall energy fields no longer go null on firmware 27.2.0: null TEPOD vitals `POD_nom_*` values were overwriting the good `system_status.battery_blocks` values. A non-null vitals value still wins, as before (jasonacox/pypowerwall-server#226, reported by @youzer-name).
+
 ### Proxy t120 (13 Dec 2026)
 
 * Upgraded to pyPowerwall v0.28.2 - see the library release notes. A `PW_WIFI_HOST` that stays unreachable no longer stalls requests each time it is re-tested. Powerwall 2 temperatures, most vitals and the off-grid status no longer depend on data that gateway firmware 27.2.0 stopped sending (not yet tested on a 27.2.0 gateway).
