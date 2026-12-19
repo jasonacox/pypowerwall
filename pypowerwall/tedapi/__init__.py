@@ -1951,7 +1951,9 @@ class TEDAPI:
                             signals = component['signals']
                             for signal in signals:
                                 if f'PCH_PvState_{n}' == signal['name']:
-                                    pv_state = signal['textValue']
+                                    state = signal.get('textValue')
+                                    if isinstance(state, str) and state:
+                                        pv_state = state
                                 elif f'PCH_PvVoltage{n}' == signal['name']:
                                     pv_voltage = signal['value'] if signal['value'] is not None and signal['value'] > 0 else 0
                                 elif f'PCH_PvCurrent{n}' == signal['name']:
@@ -1972,8 +1974,8 @@ class TEDAPI:
                                     response[f"PVAC--{pw_din}"]["PVAC_Pout"] = signal['value']
                                     response[f"TEPINV--{pw_din}"]["PINV_Pout"] = (signal['value'] or 0) / 1000
                                 elif 'PCH_AcMode' == signal['name']:
-                                    response[f"PVAC--{pw_din}"]["PVAC_State"] = signal['textValue']
-                                    response[f"TEPINV--{pw_din}"]["PINV_State"] = signal['textValue']
+                                    response[f"PVAC--{pw_din}"]["PVAC_State"] = signal.get('textValue')
+                                    response[f"TEPINV--{pw_din}"]["PINV_State"] = signal.get('textValue')
                         pv_power = pv_voltage * pv_current # Calculate power
                         response[f"PVAC--{pw_din}"][f"PVAC_PvState_{n}"] = pv_state
                         response[f"PVAC--{pw_din}"][f"PVAC_PVMeasuredVoltage_{n}"] = pv_voltage

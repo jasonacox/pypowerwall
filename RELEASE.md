@@ -1,5 +1,9 @@
 # RELEASE NOTES
 
+## Unreleased
+
+* fix(tedapi): keep Powerwall 3 vitals when a PV string state is null, missing or invalid, or when `PCH_AcMode` lacks `textValue`. The affected string defaults to `Unknown` and missing AC mode text leaves `PVAC_State` and `PINV_State` as `None`. Thanks @rtho782 (#498).
+
 ## v0.28.2 - WiFi Re-tests and Firmware 27.2.0
 
 Two TEDAPI fixes: a WiFi host (`wifi_host`) that stays unreachable no longer stalls v1r polling, and Powerwall 2 temperatures and most vitals should come back on gateway firmware 27.2.0 (not yet tested on one). Thank you @ChrisJ60 for the WiFi report and logs (jasonacox/pypowerwall-server#221), @jasonacox-sam for diagnosing it, @youzer-name for tracing the 27.2.0 change to `esCan.bus`, and @DMBlakeley for confirming the missing temperatures! (Patch bump: bug fixes only.)
