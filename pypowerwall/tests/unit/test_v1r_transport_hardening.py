@@ -78,7 +78,9 @@ class TestReloginRetry:
 
     def test_retry_is_resigned(self):
         t = make_transport()
-        t.login = MagicMock(return_value=True)
+        # Re-login goes through _login_locked under the single-flight lock,
+        # so no time.monotonic() is called here (the clock mock has none) (#501)
+        t._login_locked = MagicMock(return_value=True)
         t.session.post.side_effect = [response(status=401), response(inner=b"data")]
         clock = MagicMock()
         clock.time.side_effect = [1000.0, 1020.0]   # first signing, retry signing

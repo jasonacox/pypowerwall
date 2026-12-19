@@ -583,9 +583,10 @@ def test_auto_login_relogins_on_403_api_get():
         transport.token = "new-token"
         return True
 
-    transport.login = MagicMock(side_effect=relogin)
+    # Re-login goes through _login_locked under the single-flight lock (#501)
+    transport._login_locked = MagicMock(side_effect=relogin)
     assert transport.api_get("/api/meters/aggregates") == {"ok": True}
-    transport.login.assert_called_once()
+    transport._login_locked.assert_called_once()
     assert transport.session.get.call_count == 2
     assert transport.session.get.call_args.kwargs["headers"]["Authorization"] == (
         "Bearer new-token"
@@ -599,10 +600,10 @@ def test_auto_login_relogins_on_403_post():
     failed_retry = MagicMock()
     failed_retry.status_code = 500
     transport.session.post.side_effect = [forbidden, failed_retry]
-    transport.login = MagicMock(return_value=True)
+    transport._login_locked = MagicMock(return_value=True)
     with patch.object(transport, "_signed_payload", return_value=b"signed"):
         assert transport.post_v1r(b"env", "TEST_DIN") is None
-    transport.login.assert_called_once()
+    transport._login_locked.assert_called_once()
     assert transport.session.post.call_count == 2
 
 
