@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from pypowerwall.tedapi import TEDAPI, _with_bus
+from pypowerwall.tedapi import NO_BUS_RETRY, TEDAPI, _with_bus
 from pypowerwall.tedapi import queries as q
 from pypowerwall.tedapi.queries import QueryRole
 from pypowerwall.tests.unit.test_tedapi_cached_fetch import make_tedapi
@@ -174,7 +174,10 @@ class TestWhenItIsRequested:
 
         def fetch(role, **_):
             roles.append(role)
-            return next(replies)
+            reply = next(replies)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
         with patch.object(api, "_fetch_query", side_effect=fetch):
             results = [api.get_device_controller(force=True) for _ in range(count or 1)]
         return roles, results
@@ -193,9 +196,27 @@ class TestWhenItIsRequested:
         roles, _ = self._reads([self.NO_BUS, self.NO_BUS, self.BUS, self.BUS], count=3)
         assert roles == [full, longer, longer, full]
 
-    def test_first_reply_is_kept_if_the_second_fails(self):
-        roles, results = self._reads([self.NO_BUS, None])
-        assert len(roles) == 2 and results == [self.NO_BUS]
+    @pytest.mark.parametrize("failure", [None, {}, TimeoutError("slow")])
+    def test_a_failed_longer_query_never_costs_the_normal_reply(self, failure):
+        full, longer = QueryRole.DEVICE_CONTROLLER_FULL, QueryRole.DEVICE_CONTROLLER_NO_BUS
+        roles, results = self._reads([self.NO_BUS, failure, self.NO_BUS, self.NO_BUS], count=3)
+        assert results == [self.NO_BUS] * 3
+        assert roles == [full, longer, full, full]  # not repeated on every poll
+
+    def test_the_longer_query_is_tried_again_later(self):
+        full, longer = QueryRole.DEVICE_CONTROLLER_FULL, QueryRole.DEVICE_CONTROLLER_NO_BUS
+        api = make_tedapi()
+        self._reads([self.NO_BUS, None], api=api)
+        api._no_bus_retry -= NO_BUS_RETRY  # as if that time had passed
+        roles, _ = self._reads([self.NO_BUS] * 3, api=api, count=2)
+        assert roles == [full, longer, longer]
+
+    @pytest.mark.parametrize("failure", [None, {}, TimeoutError("slow")])
+    def test_one_lost_reply_is_recovered_on_the_next_poll(self, failure):
+        full, longer = QueryRole.DEVICE_CONTROLLER_FULL, QueryRole.DEVICE_CONTROLLER_NO_BUS
+        roles, results = self._reads([self.NO_BUS, self.NO_BUS, failure, self.NO_BUS, self.NO_BUS], count=3)
+        assert roles == [full, longer, longer, full, longer]
+        assert results == [self.NO_BUS, None, self.NO_BUS]
 
     def test_not_under_v2026_06(self):
         api = make_tedapi()

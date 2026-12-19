@@ -106,6 +106,7 @@ NATIVE_FAIL_RETRY: Final[float] = 300.0
 # than max(10 x the getter's expire, this floor). Older data would hide a stuck
 # lock holder from health probes, so recovery never ran (#454).
 LOCK_TIMEOUT_MAX_AGE_FLOOR: Final[float] = 60.0
+NO_BUS_RETRY = 300  # seconds before a failed request for the missing esCan.bus values is repeated
 
 # config.json meter types of a Tesla Remote Meter (#386, #400). Both report through the
 # device controller's teslaRemoteMeter field in the same shape.
@@ -435,7 +436,9 @@ class TEDAPI:
     # multi-threaded; the critical section does no I/O, so one class-level lock is fine)
     _gateway_uptime = None
     _gateway_uptime_lock = threading.Lock()
-    _no_bus = False  # the last controller reply had no esCan.bus (see _fetch_controller)
+    # See _fetch_controller, the only writer (under the controller getter's lock)
+    _no_bus = False      # the gateway answers the longer request, and sends no esCan.bus
+    _no_bus_retry = 0.0  # perf_counter() time before which it isn't tried again
 
     def __init__(self, gw_pwd: str = "", debug: bool = False, pwcacheexpire: int = 5, timeout: int = 5,
                  pwconfigexpire: int = 5, host: str = GW_IP, poolmaxsize: int = 10,
@@ -1288,18 +1291,28 @@ class TEDAPI:
 
     def _fetch_controller(self) -> Optional[dict]:
         """One DeviceController read. A gateway that sends no esCan.bus is asked again
-        for the same values as msa signals, and only that way from then on."""
-        if self._no_bus:
-            data = self._fetch_query(QueryRole.DEVICE_CONTROLLER_NO_BUS)
-            if data:
-                self._no_bus = _bus_missing(data)
-            return data
-        data = self._fetch_query(QueryRole.DEVICE_CONTROLLER_FULL)
-        if _bus_missing(data) and self.tedapi_api_version != TEDAPIApiVersion.V2026_06:
-            self._no_bus = True
+        for the same values as msa signals, and only that way from then on.
+
+        If that longer request fails, the normal reply is used, so it never costs a
+        value the normal request returns. A gateway that answers only the normal one
+        is asked again after NO_BUS_RETRY seconds, so a timeout doesn't slow every poll."""
+        data = None
+        if not self._no_bus:
+            data = self._fetch_query(QueryRole.DEVICE_CONTROLLER_FULL)
+            if (not _bus_missing(data) or self.tedapi_api_version == TEDAPIApiVersion.V2026_06
+                    or time.perf_counter() < self._no_bus_retry):
+                return data
             log.debug("No esCan.bus from the gateway - requesting its values as msa signals")
-            data = self._fetch_query(QueryRole.DEVICE_CONTROLLER_NO_BUS) or data
-        return data
+        longer = None
+        try:
+            longer = self._fetch_query(QueryRole.DEVICE_CONTROLLER_NO_BUS)
+        except Exception as e:  # WiFi raises on a timeout: keep the reply we have
+            log.error(f"Error fetching controller data without esCan.bus: {e}")
+        # After a failure the next poll starts with the normal request again
+        self._no_bus = _bus_missing(longer)
+        if not longer and data:
+            self._no_bus_retry = time.perf_counter() + NO_BUS_RETRY
+        return longer or data
 
     def get_gateway_uptime(self, force=False) -> Optional[Dict[str, Any]]:
         """Backup Gateway uptime from SYNC_Uptime: {"uptime_ms", "gateway_time",
