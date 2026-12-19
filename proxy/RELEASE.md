@@ -1,5 +1,9 @@
 ## pyPowerwall Proxy Release Notes
 
+### Proxy t122 (18 Dec 2026)
+
+* Upgraded to pyPowerwall v0.28.4 - see the library release notes. Solar strings, inverter power, per-Powerwall energy and grid readings are back on gateway firmware 27.2.0. Other firmware is unchanged.
+
 ### Proxy t121 (18 Dec 2026)
 
 * Upgraded to pyPowerwall v0.28.3 - see the library release notes. Powerwall 3 vitals survive a blank solar string reading (seen on gateway firmware 26.42.2), the off-grid status is read again on 27.2.0, and a rate-limited v1r login is followed by a pause instead of a login with every request.
