@@ -1,5 +1,14 @@
 # RELEASE NOTES
 
+## v0.28.3 - Firmware 26.42.2 and 27.2.0 Fixes
+
+Fixes for what recent gateway firmware changed. On 26.42.2, one blank solar string reading no longer drops every Powerwall 3 vital, and a gateway that limits logins is left alone for a while instead of getting a new login with every request. On 27.2.0, the grid connection signal is read again, so an outage no longer leaves the grid status unknown. Thank you @rtho782 for a first contribution that came with proof from a live gateway, @youzer-name for tracing the 27.2.0 signal, @jakekeeys for the logs that showed the login problem, and @jasonacox-sam for three of the fixes! (Patch bump: bug fixes only.)
+
+* fix(tedapi): keep Powerwall 3 vitals when a PV string state is null, missing or invalid, or when `PCH_AcMode` lacks `textValue`. The affected string defaults to `Unknown` and missing AC mode text leaves `PVAC_State` and `PINV_State` as `None`. Thanks @rtho782 (#498).
+* fix(tedapi): `ISLAND_GridConnected` is no longer null on gateway firmware 27.2.0, which sends the signal as a boolean instead of the enum text. The boolean maps to the existing enum strings so `vitals()` and `grid_status()` are unchanged downstream. True = connected is confirmed on a 27.2.0 gateway; False = islanded is inferred, not observed in an outage. Only real booleans map; numeric 0/1 values stay unknown. Thank you @youzer-name for tracing the change to the boolean signal (#495)!
+* fix(tedapi): after a rate-limited v1r login (429/503), further logins pause for a cooldown (Retry-After when sane, else 60s) instead of re-logging-in on every request, and concurrent 401/403 responses now trigger a single re-login whose fresh token is shared. A wrong password keeps today's behavior. Thanks @jakekeeys for the logs that showed it (#501, #502).
+* Library version bumped to `0.28.3`
+
 ## v0.28.2 - WiFi Re-tests and Firmware 27.2.0
 
 Two TEDAPI fixes: a WiFi host (`wifi_host`) that stays unreachable no longer stalls v1r polling, and Powerwall 2 temperatures and most vitals should come back on gateway firmware 27.2.0 (not yet tested on one). Thank you @ChrisJ60 for the WiFi report and logs (jasonacox/pypowerwall-server#221), @jasonacox-sam for diagnosing it, @youzer-name for tracing the 27.2.0 change to `esCan.bus`, and @DMBlakeley for confirming the missing temperatures! (Patch bump: bug fixes only.)
