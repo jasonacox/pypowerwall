@@ -335,6 +335,51 @@ def _pw2_msa_module_pairing(msa, package_serials):
         return {}
     return pairs
 
+def _with_bus(controller):
+    """The DeviceController payload with ``esCan.bus`` rebuilt from its msa components
+    when the gateway sent none (firmware 27.2.0), else ``controller`` itself.
+
+    Needs a reply to QueryRole.DEVICE_CONTROLLER_NO_BUS, which requests the values by
+    their bus names. Only components with a serial are used. A value that can't be tied
+    to one device is left out (None in vitals) rather than guessed."""
+    if not _bus_missing(controller):
+        return controller
+    msa = [c for c in lookup(controller, ['components', 'msa']) or []
+           if isinstance(c, dict) and c.get('serialNumber')]
+
+    def blocks(component, prefix, *names):
+        # Each bus block reads its own signals by name, so they can share one dict
+        signals = _msa_signals(component, prefix)
+        return dict.fromkeys(names, signals)
+
+    def solar(family, *names):
+        return [{'packagePartNumber': c.get('partNumber'), 'packageSerialNumber': c['serialNumber'],
+                 **blocks(c, f'{family}_', *names)}
+                for c in msa if any(v is not None for v in _msa_signals(c, f'{family}_').values())]
+
+    # PINV and POD entries line up with THC, as on the bus
+    thc = _bus_devices(controller, 'THC')
+    modules = _pw2_msa_module_pairing(msa, [t['packageSerialNumber'] for t in thc])
+    pods = {c['serialNumber']: c for c in msa if _msa_family(c) == 'POD'}
+    modules = [modules.get(t['packageSerialNumber'], {}) for t in thc]
+    pvac, pvs = solar('PVAC', 'PVAC_Status', 'PVAC_Logging'), solar('PVS', 'PVS_Status')
+
+    sync = next(iter(_bus_devices(controller, 'SYNC')), {})
+    gateway = {'signals': [s for c in msa if c['serialNumber'] == sync.get('packageSerialNumber')
+                           for s in c.get('signals') or []]}
+    bus = {
+        'THC': thc,
+        'PINV': [blocks(m, 'PINV_', 'PINV_Status', 'PINV_AcMeasurements', 'PINV_PowerCapability') for m in modules],
+        'POD': [blocks(pods.get(m.get('serialNumber'), {}), 'POD_', 'POD_EnergyStatus') for m in modules],
+        'PVAC': pvac,
+        'PVS': pvs if len(pvs) == len(pvac) else [],
+        'SYNC': {**sync, **blocks(gateway, 'METER_X_', 'METER_X_AcMeasurements'),
+                 **blocks(gateway, 'METER_Y_', 'METER_Y_AcMeasurements')},
+        'ISLANDER': {**blocks(gateway, 'ISLAND_', 'ISLAND_AcMeasurements'),
+                     'ISLAND_GridConnection': {'ISLAND_GridConnected': msa_grid_connected(controller)}},
+    }
+    return {**controller, 'esCan': {**controller['esCan'], 'bus': bus}}
+
 def _extra_signals(variables_key):
     """Signal names requested beyond the ComponentsQuery capture for one component
     group (EXTRA_SIGNAL_NAMES, e.g. 'hvpSignalNames'). get_pw3_vitals passes each
@@ -390,6 +435,7 @@ class TEDAPI:
     # multi-threaded; the critical section does no I/O, so one class-level lock is fine)
     _gateway_uptime = None
     _gateway_uptime_lock = threading.Lock()
+    _no_bus = False  # the last controller reply had no esCan.bus (see _fetch_controller)
 
     def __init__(self, gw_pwd: str = "", debug: bool = False, pwcacheexpire: int = 5, timeout: int = 5,
                  pwconfigexpire: int = 5, host: str = GW_IP, poolmaxsize: int = 10,
@@ -1238,7 +1284,22 @@ class TEDAPI:
         """
         return self._cached_fetch("controller", expire=self.pwcacheexpire, force=force,
                                   self_function=self_function, name="controller data",
-                                  fetch=lambda: self._fetch_query(QueryRole.DEVICE_CONTROLLER_FULL))
+                                  fetch=self._fetch_controller)
+
+    def _fetch_controller(self) -> Optional[dict]:
+        """One DeviceController read. A gateway that sends no esCan.bus is asked again
+        for the same values as msa signals, and only that way from then on."""
+        if self._no_bus:
+            data = self._fetch_query(QueryRole.DEVICE_CONTROLLER_NO_BUS)
+            if data:
+                self._no_bus = _bus_missing(data)
+            return data
+        data = self._fetch_query(QueryRole.DEVICE_CONTROLLER_FULL)
+        if _bus_missing(data) and self.tedapi_api_version != TEDAPIApiVersion.V2026_06:
+            self._no_bus = True
+            log.debug("No esCan.bus from the gateway - requesting its values as msa signals")
+            data = self._fetch_query(QueryRole.DEVICE_CONTROLLER_NO_BUS) or data
+        return data
 
     def get_gateway_uptime(self, force=False) -> Optional[Dict[str, Any]]:
         """Backup Gateway uptime from SYNC_Uptime: {"uptime_ms", "gateway_time",
@@ -3383,12 +3444,11 @@ class TEDAPI:
             return power
 
         def calculate_dc_power(V, I):
-            power = V * I
-            return power
+            return None if V is None or I is None else V * I
 
         # status = self.get_status(force)
         config = self.get_config(force=force)
-        status = self.get_device_controller(force=force)
+        status = _with_bus(self.get_device_controller(force=force))
 
         if not isinstance(status, dict) or not isinstance(config, dict):
             return None
@@ -3429,14 +3489,14 @@ class TEDAPI:
             packageSerialNumber = p.get('packageSerialNumber', str(i))
             pvac_name = f"PVAC--{packagePartNumber}--{packageSerialNumber}"
             pvac_logging = p['PVAC_Logging']
-            V_A = pvac_logging['PVAC_PVMeasuredVoltage_A']
-            V_B = pvac_logging['PVAC_PVMeasuredVoltage_B']
-            V_C = pvac_logging['PVAC_PVMeasuredVoltage_C']
-            V_D = pvac_logging['PVAC_PVMeasuredVoltage_D']
-            I_A = pvac_logging['PVAC_PVCurrent_A']
-            I_B = pvac_logging['PVAC_PVCurrent_B']
-            I_C = pvac_logging['PVAC_PVCurrent_C']
-            I_D = pvac_logging['PVAC_PVCurrent_D']
+            V_A = pvac_logging.get('PVAC_PVMeasuredVoltage_A')
+            V_B = pvac_logging.get('PVAC_PVMeasuredVoltage_B')
+            V_C = pvac_logging.get('PVAC_PVMeasuredVoltage_C')
+            V_D = pvac_logging.get('PVAC_PVMeasuredVoltage_D')
+            I_A = pvac_logging.get('PVAC_PVCurrent_A')
+            I_B = pvac_logging.get('PVAC_PVCurrent_B')
+            I_C = pvac_logging.get('PVAC_PVCurrent_C')
+            I_D = pvac_logging.get('PVAC_PVCurrent_D')
             P_A = calculate_dc_power(V_A, I_A)
             P_B = calculate_dc_power(V_B, I_B)
             P_C = calculate_dc_power(V_C, I_C)

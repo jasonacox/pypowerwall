@@ -179,6 +179,32 @@ PW2_MSA_COMPONENT_TYPES = ("TEPOD",)
 # returned it too.
 GRID_MSA_SIGNAL_NAMES = ("ISLAND_GridConnected",)
 
+#
+# The esCan.bus values as msa signals, for gateways that send the bus as null (firmware
+# 27.2.0). They nearly double the reply (43 to 81 KB on 2x PW3), so they are requested
+# only once the bus is found missing (QueryRole.DEVICE_CONTROLLER_NO_BUS).
+# Checked 2026-12-18 on 2x PW3 + Backup Gateway 2 (firmware 26.42.2, which still sends
+# the bus): every name is echoed, and the ISLAND_* and METER_* values on the gateway's
+# own component match esCan.bus. On 27.2.0, two Powerwall 2 sites (one a Powerwall+)
+# returned values for the PINV_*, POD_*, PVAC_* and PVS_* names they were asked for.
+BUS_MSA_SIGNAL_NAMES = (
+    "PINV_Fout", "PINV_GridState", "PINV_Pnom", "PINV_Pout", "PINV_State",
+    "PINV_VSplit1", "PINV_VSplit2", "PINV_Vout",
+    "POD_nom_energy_remaining", "POD_nom_full_pack_energy",
+    "PVAC_Fout", "PVAC_Pout", "PVAC_State", "PVAC_Vout", "PVAC_VL1Ground", "PVAC_VL2Ground",
+    "PVS_SelfTestState", "PVS_State", "PVS_vLL", "ISLAND_GridState",
+) + tuple(
+    name.format(string) for string in "ABCD"
+    for name in ("PVAC_PVCurrent_{}", "PVAC_PVMeasuredVoltage_{}", "PVS_String{}_Connected")
+) + tuple(
+    name.format(n, side) for n in (1, 2, 3) for side in ("Main", "Load")
+    for name in ("ISLAND_VL{}N_{}", "ISLAND_FreqL{}_{}")
+) + tuple(
+    f"METER_{meter}_{name}" for meter in "XY"
+    for name in ("VL1N", "VL2N", "VL3N") + tuple(
+        f"CT{ct}_{value}" for ct in "ABC" for value in ("I", "InstRealPower", "InstReactivePower"))
+)
+
 EXTRA_SIGNAL_NAMES = {
     QueryRole.COMPONENTS: {
         "pchSignalNames": ("PCH_AmbientTemp", "PCH_heatsinkTemp") + PW3_FAN_SIGNAL_NAMES
@@ -248,6 +274,8 @@ V2024_06_REQUEST_QUERIES = {
         EXTRA_COMPONENT_TYPES.get(role))
     for role, query in V2024_06_QUERIES.items()
 }
+V2024_06_REQUEST_QUERIES[QueryRole.DEVICE_CONTROLLER_NO_BUS] = _with_extra_signals(
+    V2024_06_REQUEST_QUERIES[QueryRole.DEVICE_CONTROLLER_FULL], {"msaSignals": BUS_MSA_SIGNAL_NAMES})
 
 # Map call-site roles V2024_06 -> V2026_06 Tesla operation names.
 # Tesla replaced ComponentsQuery with PW3Query, which
@@ -255,6 +283,7 @@ V2024_06_REQUEST_QUERIES = {
 V2026_06_ROLES = {
     QueryRole.DEVICE_CONTROLLER_BASIC: "DeviceControllerQuery",
     QueryRole.DEVICE_CONTROLLER_FULL:  "DeviceControllerQuery",
+    QueryRole.DEVICE_CONTROLLER_NO_BUS: "DeviceControllerQuery",  # signed, so no extra signals
     QueryRole.COMPONENTS:              "PW3Query",
 }
 
