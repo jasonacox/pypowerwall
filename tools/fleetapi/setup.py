@@ -242,7 +242,8 @@ except:
         f.write(json.dumps(response.json()))
 
 # Utility Function to Refresh Token
-def refresh_token():
+def new_token():
+    global access_token, refresh_token
     print("Token expired, refreshing token...")
     data = {
         'grant_type': 'refresh_token',
@@ -273,10 +274,10 @@ headers = {
     "Authorization": "Bearer " + access_token
 }
 response = requests.get(url, headers=headers)
-# Did we get a 403 response?
-if response.status_code == 403:
+# Token expired?
+if response.status_code in (401, 403):
     # Refresh token
-    refresh_token()
+    new_token()
     # Try again
     headers = {
         "Content-Type": "application/json",
@@ -302,9 +303,9 @@ headers = {
     "Authorization": "Bearer " + access_token
 }
 response = requests.get(url, headers=headers)
-if response.status_code == 403:
+if response.status_code in (401, 403):
     # Refresh token
-    refresh_token()
+    new_token()
     # Try again
     headers = {
         "Content-Type": "application/json",

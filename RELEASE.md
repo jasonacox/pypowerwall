@@ -1,5 +1,9 @@
 # RELEASE NOTES
 
+## Unreleased
+
+* fix(tools): `tools/fleetapi/setup.py` refreshes an expired user token and goes on, for a 401 as well as a 403. It stopped with an error before (#507).
+
 ## v0.28.4 - Strings and Inverter Power Back on Firmware 27.2.0
 
 Solar strings, inverter power, per-Powerwall energy and grid readings are back in `vitals()` on gateway firmware 27.2.0. Other firmware is unchanged. Not yet tested on a 27.2.0 gateway, so if you run it, please tell us how it looks in #503. Thank you @DMBlakeley and @youzer-name: your gateway output showed that the data was still there! (Patch bump: bug fix only.)
