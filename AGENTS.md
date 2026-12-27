@@ -19,7 +19,7 @@ python3 proxy/server.py
 
 # Run against the simulator instead of real hardware
 cd pwsimulator && docker build -t pwsimulator . && docker run -p 443:443 pwsimulator
-# then: PW_HOST=localhost PW_PASSWORD=password PW_EMAIL=me@example.com python3 example.py
+# then: python3 example.py  # POWERWALL_HOST=localhost:<port> for another port
 
 # CLI smoke test
 python3 -m pypowerwall version

@@ -53,9 +53,12 @@ jobs:
       simulator:
         image: ${{ needs.determine-image.outputs.image-owner }}/pwsimulator
         ports:
-           - 443:443
+          - 443  # any free port: 443 itself is sometimes taken on the runner
 
     steps:
+      - name: Find simulator port
+        run: echo "POWERWALL_HOST=localhost:${{ job.services.simulator.ports['443'] }}" >> "$GITHUB_ENV"
+
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -89,7 +92,7 @@ jobs:
           # 3.5 exit 56 on a complete response when the server closes TLS
           # without close_notify (simulator images before this fix)
           for i in {1..10}; do
-            if [ "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/test)" = 200 ]; then
+            if [ "$(curl -sk -o /dev/null -w '%{http_code}' "https://$POWERWALL_HOST/test")" = 200 ]; then
               echo "Simulator ready"
               exit 0
             fi
@@ -107,7 +110,7 @@ jobs:
         run: |
           mkdir -p logs
           docker ps -a > logs/docker-ps.txt
-          docker logs "$(docker ps -aq --filter 'publish=443')" > logs/simulator.log 2>&1 || true
+          docker logs "${{ job.services.simulator.id }}" > logs/simulator.log 2>&1 || true
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
