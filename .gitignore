@@ -153,6 +153,8 @@ tools/tedapi/app*
 proxy/pypowerwall
 proxy/teslapy
 .fleetapi*
+com.tesla.3p.private-key.pem*
+.env.tmp
 .idea
 **/.cachefile
 .cachefile

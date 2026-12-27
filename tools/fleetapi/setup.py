@@ -27,6 +27,7 @@ import requests
 import sys
 import json
 import os
+from contextlib import contextmanager
 
 # Print Header
 print("Tesla FleetAPI Setup")
@@ -53,13 +54,16 @@ def random_string(length):
     return ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(length))
 
 # Function to load environment variables from a file
-# Open a file with secrets in it so only this user can read it
+# Write a file that only this user can read. An interrupted write keeps the old file.
+@contextmanager
 def private_file(path):
-    f = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w')
-    if os.name == 'posix':
-        os.fchmod(f.fileno(), 0o600)  # also for a file that already existed
-    f.truncate()
-    return f
+    path = os.path.realpath(path)
+    temp = path + '.tmp'
+    with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+        if os.name == 'posix':
+            os.fchmod(f.fileno(), 0o600)  # also for a file that already existed
+        yield f
+    os.replace(temp, path)
 
 def load_env_file(file_path):
     # check if file exists
@@ -192,7 +196,7 @@ except:
     print(f"Response Code: {response.status_code}")
     print(f"Response: {response.json()}\n")
     # Write response to file
-    with open(PARTNER_ACCOUNT_FILE, 'w') as f:
+    with private_file(PARTNER_ACCOUNT_FILE) as f:
         f.write(json.dumps(response.json()))
 
 # Step 3C - Generating a third-party token on behalf of a customer
@@ -262,7 +266,10 @@ def new_token():
     response = requests.post('https://auth.tesla.com/oauth2/v3/token',
                     data=data, headers=headers)
     print(f"  Response Code: {response.status_code}")
-    tokens = response.json() if response.status_code == 200 else {}
+    try:
+        tokens = response.json() if response.status_code == 200 else {}
+    except ValueError:  # not JSON
+        tokens = {}
     if not tokens.get('access_token') or not tokens.get('refresh_token'):
         print("ERROR: Tesla did not refresh the token. The saved tokens were not changed.")
         print(f"       If this keeps happening, delete {USER_TOKENS_FILE} and run this script to log in again.")
@@ -300,7 +307,7 @@ print(f"Response: {response.json()}\n")
 site_id = response.json()['response'][0]['energy_site_id']
 print(f"Site ID: {site_id}\n")
 # Write site_id to file
-with open(SITE_ID_FILE, 'w') as f:
+with private_file(SITE_ID_FILE) as f:
     f.write(str(site_id))
 
 # Step 3F - Get Site Power Information

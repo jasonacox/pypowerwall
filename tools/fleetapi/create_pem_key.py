@@ -14,6 +14,7 @@
 """
 
 import os
+from contextlib import contextmanager
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -21,13 +22,16 @@ from cryptography.hazmat.primitives.asymmetric import ec
 # Generate an EC key pair using the secp256r1 curve
 private_key = ec.generate_private_key(ec.SECP256R1())
 
-# Open a file with secrets in it so only this user can read it
+# Write a file that only this user can read. An interrupted write keeps the old file.
+@contextmanager
 def private_file(path):
-    f = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w')
-    if os.name == 'posix':
-        os.fchmod(f.fileno(), 0o600)  # also for a file that already existed
-    f.truncate()
-    return f
+    path = os.path.realpath(path)
+    temp = path + '.tmp'
+    with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+        if os.name == 'posix':
+            os.fchmod(f.fileno(), 0o600)  # also for a file that already existed
+        yield f
+    os.replace(temp, path)
 
 # Extract the public key
 public_key = private_key.public_key()

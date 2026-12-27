@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,7 @@ def post(url, headers=None, data=None):
         "refused": Response(400, {"error": "invalid_grant"}),
         "incomplete": Response(200, {"access_token": "access-SECRET-new"}),
         "outage": Response(503, None),
+        "webpage": Response(200, None),
     }[os.environ["REFRESH"]]
 
 def get(url, headers=None):
@@ -91,7 +93,7 @@ def test_expired_token_is_refreshed_and_saved_privately(run, tmp_path, script, a
         assert (tmp_path / saved).stat().st_mode & 0o777 == 0o600
 
 
-@pytest.mark.parametrize("refresh", ["refused", "incomplete", "outage"])
+@pytest.mark.parametrize("refresh", ["refused", "incomplete", "outage", "webpage"])
 @pytest.mark.parametrize("script, args, saved", SCRIPTS)
 def test_failed_refresh_keeps_the_saved_tokens(run, tmp_path, script, args, saved, refresh):
     before = (tmp_path / saved).read_text()
@@ -99,6 +101,31 @@ def test_failed_refresh_keeps_the_saved_tokens(run, tmp_path, script, args, save
     assert "did not refresh the token" in output
     assert "Traceback" not in output
     assert (tmp_path / saved).read_text() == before
+
+
+def test_setup_saves_every_file_privately(run, tmp_path):
+    code, output = run("works", "setup.py")
+    assert code == 0, output
+    assert (tmp_path / ".fleetapi.site_id.txt").read_text() == "1"
+    assert not list(tmp_path.glob(".*.tmp"))
+    if os.name == "posix":
+        for name in ("partner_account.json", "site_id.txt", "user_tokens.json"):
+            assert (tmp_path / f".fleetapi.{name}").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("script", ["setup.py", "live.py", "fleetapi.py", "create_pem_key.py"])
+def test_interrupted_write_keeps_the_old_file(tmp_path, script):
+    source = (TOOLS / script).read_text()
+    start = source.index("@contextmanager\ndef private_file")
+    scope = {"os": os, "contextmanager": contextmanager}
+    exec(source[start:source.index("os.replace(temp, path)", start) + 22], scope)
+    saved = tmp_path / "tokens"
+    saved.write_text("old")
+    with pytest.raises(KeyboardInterrupt):
+        with scope["private_file"](str(saved)) as f:
+            f.write("ne")
+            raise KeyboardInterrupt
+    assert saved.read_text() == "old"
 
 
 def test_reserve_is_not_set_without_a_battery_level(run):

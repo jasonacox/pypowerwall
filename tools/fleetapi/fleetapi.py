@@ -77,6 +77,7 @@ import requests
 import logging
 import sys
 import urllib.parse
+from contextlib import contextmanager
 
 # Defaults
 CONFIGFILE = ".fleetapi.config"
@@ -95,13 +96,16 @@ logger = logging.getLogger(__name__)
 def log(msg):
     logger.debug(msg)
 
-# Open a file with secrets in it so only this user can read it
+# Write a file that only this user can read. An interrupted write keeps the old file.
+@contextmanager
 def private_file(path):
-    f = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w')
-    if os.name == 'posix':
-        os.fchmod(f.fileno(), 0o600)  # also for a file that already existed
-    f.truncate()
-    return f
+    path = os.path.realpath(path)
+    temp = path + '.tmp'
+    with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+        if os.name == 'posix':
+            os.fchmod(f.fileno(), 0o600)  # also for a file that already existed
+        yield f
+    os.replace(temp, path)
 
 class FleetAPI:
     def __init__(self, configfile=None, debug=False, site=None):
@@ -193,7 +197,10 @@ class FleetAPI:
         response = requests.post('https://auth.tesla.com/oauth2/v3/token',
                         data=data, headers=headers)
         logger.info(f"  Response Code: {response.status_code}")
-        tokens = response.json() if response.status_code == 200 else {}
+        try:
+            tokens = response.json() if response.status_code == 200 else {}
+        except ValueError:  # not JSON
+            tokens = {}
         if not tokens.get('access_token') or not tokens.get('refresh_token'):
             print("ERROR: Tesla did not refresh the token. The saved tokens were not changed.")
             return
