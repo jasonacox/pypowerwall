@@ -13,11 +13,21 @@
  Requires: pip install cryptography
 """
 
+import os
+
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 # Generate an EC key pair using the secp256r1 curve
 private_key = ec.generate_private_key(ec.SECP256R1())
+
+# Open a file with secrets in it so only this user can read it
+def private_file(path):
+    f = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w')
+    if os.name == 'posix':
+        os.fchmod(f.fileno(), 0o600)  # also for a file that already existed
+    f.truncate()
+    return f
 
 # Extract the public key
 public_key = private_key.public_key()
@@ -28,15 +38,14 @@ pem_public_key = public_key.public_bytes(
     format=serialization.PublicFormat.SubjectPublicKeyInfo
 )
 
-# Print the PEM-encoded public and private keys
-print(f"Private Key: \n{private_key.private_bytes(encoding=serialization.Encoding.PEM, format=serialization.PrivateFormat.TraditionalOpenSSL, encryption_algorithm=serialization.NoEncryption()).decode()}")
+# Print the PEM-encoded public key (the private key only goes to its file)
 print(f"\nPublic Key: \n{pem_public_key.decode()}")
 
 # Write the PEM-encoded public key to a file
 with open('com.tesla.3p.public-key.pem', 'w') as f:
     f.write(pem_public_key.decode())
 # Write the PEM-encoded private key to a file
-with open('com.tesla.3p.private-key.pem', 'w') as f:
+with private_file('com.tesla.3p.private-key.pem') as f:
     f.write(private_key.private_bytes(encoding=serialization.Encoding.PEM, format=serialization.PrivateFormat.TraditionalOpenSSL, encryption_algorithm=serialization.NoEncryption()).decode())
 
 # Tell User

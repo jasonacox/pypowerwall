@@ -42,10 +42,18 @@ try:
         user_tokens = json.loads(f.read())
         access_token = user_tokens['access_token']
         refresh_token = user_tokens['refresh_token']
-    print(f"Using cached user tokens: {user_tokens}\n")
+    print("Using cached user tokens.\n")
 except:
     print("No cached user tokens found, please run setup.py first.")
     exit(1)
+
+# Open a file with secrets in it so only this user can read it
+def private_file(path):
+    f = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w')
+    if os.name == 'posix':
+        os.fchmod(f.fileno(), 0o600)  # also for a file that already existed
+    f.truncate()
+    return f
 
 # Utility Function to Refresh Token
 def new_token():
@@ -61,15 +69,18 @@ def new_token():
     }
     response = requests.post('https://auth.tesla.com/oauth2/v3/token',
                     data=data, headers=headers)
-    # Extract access_token and refresh_token from this response
-    access_token = response.json()['access_token']
-    refresh_token = response.json()['refresh_token']
     print(f"  Response Code: {response.status_code}")
-    print(f"  Access Token: {access_token}")
-    print(f"  Refresh Token: {refresh_token}\n")
+    tokens = response.json() if response.status_code == 200 else {}
+    if not tokens.get('access_token') or not tokens.get('refresh_token'):
+        print("ERROR: Tesla did not refresh the token. The saved tokens were not changed.")
+        print(f"       If this keeps happening, delete {USER_TOKENS_FILE} and run setup.py to log in again.")
+        exit(1)
+    access_token = tokens['access_token']
+    refresh_token = tokens['refresh_token']
+    print("  Token refreshed.\n")
     # Write both tokens to file
-    with open(USER_TOKENS_FILE, 'w') as f:
-        f.write(json.dumps(response.json()))
+    with private_file(USER_TOKENS_FILE) as f:
+        f.write(json.dumps(tokens))
 
 # Function to poll FleetAPI
 def poll(api="api/1/products"):

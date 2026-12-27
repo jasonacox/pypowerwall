@@ -3,6 +3,7 @@
 ## Unreleased
 
 * fix(tools): `tools/fleetapi/setup.py` refreshes an expired user token and goes on, for a 401 as well as a 403. It stopped with an error before (#507).
+* fix(tools): the scripts in `tools/fleetapi` no longer print the client secret, tokens or private key, and they save them in files only you can read. When Tesla refuses to refresh a token, they say so instead of stopping with a traceback, and the saved tokens stay as they were.
 
 ## v0.28.4 - Strings and Inverter Power Back on Firmware 27.2.0
 

@@ -95,6 +95,14 @@ logger = logging.getLogger(__name__)
 def log(msg):
     logger.debug(msg)
 
+# Open a file with secrets in it so only this user can read it
+def private_file(path):
+    f = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w')
+    if os.name == 'posix':
+        os.fchmod(f.fileno(), 0o600)  # also for a file that already existed
+    f.truncate()
+    return f
+
 class FleetAPI:
     def __init__(self, configfile=None, debug=False, site=None):
         self.CLIENT_ID = ""
@@ -126,7 +134,7 @@ class FleetAPI:
 
     # Return key value from data or None
     def keyval(self, data, key):
-        if key in data:
+        if data and key in data:
             return data[key]
         return None
     
@@ -168,7 +176,7 @@ class FleetAPI:
             "site_id": self.site_id
         }
         # Save the config dictionary to the file
-        with open(self.CONFIGFILE, 'w') as f:
+        with private_file(self.CONFIGFILE) as f:
             f.write(json.dumps(config, indent=4))
 
     # Refresh Token
@@ -184,12 +192,13 @@ class FleetAPI:
         }
         response = requests.post('https://auth.tesla.com/oauth2/v3/token',
                         data=data, headers=headers)
-        # Extract access_token and refresh_token from this response
-        self.access_token = response.json()['access_token']
-        self.refresh_token = response.json()['refresh_token']
         logger.info(f"  Response Code: {response.status_code}")
-        logger.info(f"  Access Token: {self.access_token}")
-        logger.info(f"  Refresh Token: {self.refresh_token}")
+        tokens = response.json() if response.status_code == 200 else {}
+        if not tokens.get('access_token') or not tokens.get('refresh_token'):
+            print("ERROR: Tesla did not refresh the token. The saved tokens were not changed.")
+            return
+        self.access_token = tokens['access_token']
+        self.refresh_token = tokens['refresh_token']
         # Update config
         self.save_config()
         
@@ -311,6 +320,8 @@ class FleetAPI:
                 val = config[item]
                 if isinstance(val, dict):
                     continue
+                if item in ('CLIENT_SECRET', 'partner_token', 'access_token', 'refresh_token'):
+                    val = "(saved)" if val else ""
                 if isinstance(val, str) and len(val) > 50:
                     val = val[:50] + "..." + val[-5:]
                 print(f"  {item}: {val}")
@@ -321,7 +332,7 @@ class FleetAPI:
         client_id = input(f"  Enter Client ID [{self.CLIENT_ID}]: ")
         if client_id:
             self.CLIENT_ID = client_id
-        client_secret = input(f"  Enter Client Secret [{self.CLIENT_SECRET}]: ")
+        client_secret = input(f"  Enter Client Secret [{'keep saved' if self.CLIENT_SECRET else ''}]: ")
         if client_secret:
             self.CLIENT_SECRET = client_secret
         domain = input(f"  Enter Domain [{self.DOMAIN}]: ")
@@ -372,7 +383,6 @@ class FleetAPI:
         # Check to see if already cached
         if self.partner_token:
             print("  Using cached token.")
-            log(f"Cached partner token: {self.partner_token}")
         else:
             # If not cached, generate a new token
             data = {
@@ -385,14 +395,13 @@ class FleetAPI:
             headers = {
                 'Content-Type': 'application/x-www-form-urlencoded'
             }
-            log(f"POST: https://auth.tesla.com/oauth2/v3/token {json.dumps(data)}")
+            log("POST: https://auth.tesla.com/oauth2/v3/token")
             response = requests.post('https://auth.tesla.com/oauth2/v3/token', 
                             data=data, headers=headers)
             log(f"Response Code: {response.status_code}")
             partner_token = response.json()['access_token']
             self.partner_token = partner_token
-            print(f"   Got Token: {partner_token[:40]}...\n")
-            log(f"Partner Token: {partner_token}")
+            print("   Got Token.\n")
             # Save the configuration
             self.save_config()
             print("  Configuration saved")
@@ -443,7 +452,6 @@ class FleetAPI:
             if code.startswith("http"):
                 code = code.split("code=")[1].split("&")[0]
             print()
-            log(f"Code: {code}")
 
             # Step 3D - Exchange the authorization code for a token
             #   The access_token will be used as the Bearer token 
@@ -461,16 +469,14 @@ class FleetAPI:
             headers = {
                 'Content-Type': 'application/x-www-form-urlencoded'
             }
-            log(f"POST: https://auth.tesla.com/oauth2/v3/token {json.dumps(data)}")
+            log("POST: https://auth.tesla.com/oauth2/v3/token")
             response = requests.post('https://auth.tesla.com/oauth2/v3/token',
                             data=data, headers=headers)
             log(f"Response Code: {response.status_code}")
             # Extract access_token and refresh_token from this response
             access_token = response.json()['access_token']
             refresh_token = response.json()['refresh_token']
-            print("\n  Tokens generated.")
-            print(f"   * Access Token: {access_token}")
-            print(f"   * Refresh Token: {refresh_token}\n")
+            print("\n  Tokens generated.\n")
             self.access_token = access_token
             self.refresh_token = refresh_token
             # Save the configuration
@@ -618,6 +624,9 @@ if __name__ == "__main__":
     # Command: Status
     if args.command == "status":
         status = fleet.get_live_status()
+        if not status:
+            print("No data from Tesla, exiting...")
+            exit(1)
         if args.json:
             print(json.dumps(status, indent=4))
         else:
@@ -628,6 +637,9 @@ if __name__ == "__main__":
     # Command: Site Info
     if args.command == "info":
         info = fleet.get_site_info()
+        if not info:
+            print("No data from Tesla, exiting...")
+            exit(1)
         if args.json:
             print(json.dumps(info, indent=4))
         else:
@@ -678,6 +690,9 @@ if __name__ == "__main__":
                     exit(1)
             elif args.argument == "current":
                 val = fleet.battery_level()
+                if val is None:
+                    print("No battery level from Tesla, exiting...")
+                    exit(1)
             else:
                 print("Invalid reserve level, must be 0-100 or 'current' to set to current level.")
                 exit(1)

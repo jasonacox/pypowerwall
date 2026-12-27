@@ -53,6 +53,14 @@ def random_string(length):
     return ''.join(random.choice(string.ascii_letters + string.digits) for _ in range(length))
 
 # Function to load environment variables from a file
+# Open a file with secrets in it so only this user can read it
+def private_file(path):
+    f = os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), 'w')
+    if os.name == 'posix':
+        os.fchmod(f.fileno(), 0o600)  # also for a file that already existed
+    f.truncate()
+    return f
+
 def load_env_file(file_path):
     # check if file exists
     if not os.path.isfile(file_path):
@@ -83,7 +91,7 @@ print()
 if have_env:
     print("Current Settings:")
     print(f"    CLIENT_ID: {CLIENT_ID}")
-    print(f"    CLIENT_SECRET: {CLIENT_SECRET}")
+    print(f"    CLIENT_SECRET: {'(saved)' if CLIENT_SECRET else ''}")
     print(f"    DOMAIN: {DOMAIN}")
     print(f"    REDIRECT_URI: {REDIRECT_URI}")
     print()
@@ -97,7 +105,7 @@ if not have_env or change_vars.lower() == 'y':
     ans = input()
     if ans:
         CLIENT_ID = ans
-    print(f"  Enter CLIENT_SECRET [{CLIENT_SECRET}]: ", end='')
+    print(f"  Enter CLIENT_SECRET [{'keep saved' if CLIENT_SECRET else ''}]: ", end='')
     ans = input()
     if ans:
         CLIENT_SECRET = ans
@@ -112,7 +120,7 @@ if not have_env or change_vars.lower() == 'y':
     if ans:
         REDIRECT_URI = ans
     # Write to .env file
-    with open('.env', 'w') as f:
+    with private_file('.env') as f:
         f.write(f"CLIENT_ID='{CLIENT_ID}'\n")
         f.write(f"CLIENT_SECRET='{CLIENT_SECRET}'\n")
         f.write(f"DOMAIN='{DOMAIN}'\n")
@@ -141,7 +149,7 @@ print("Generating a partner authentication token...")
 try:
     with open(PARTNER_TOKEN_FILE, 'r') as f:
         partner_token = f.read()
-    print(f"Using cached token: {partner_token}\n")
+    print("Using cached token.\n")
 except:
     # If not cached, generate a new token
     data = {
@@ -158,9 +166,9 @@ except:
                     data=data, headers=headers)
     print(f"Response Code: {response.status_code}")
     partner_token = response.json()['access_token']
-    print(f"Got Token: {partner_token}\n")
+    print("Got Token.\n")
     # Write token to file
-    with open(PARTNER_TOKEN_FILE, 'w') as f:
+    with private_file(PARTNER_TOKEN_FILE) as f:
         f.write(partner_token)
 
 # Step 3B - Register Partner Account in Region
@@ -197,7 +205,7 @@ try:
         user_tokens = json.loads(f.read())
         access_token = user_tokens['access_token']
         refresh_token = user_tokens['refresh_token']
-    print(f"Using cached user tokens: {user_tokens}\n")
+    print("Using cached user tokens.\n")
 except:
     scope = SCOPE.replace(" ", "%20")
     state = random_string(64)
@@ -234,11 +242,9 @@ except:
     # Extract access_token and refresh_token from this response
     access_token = response.json()['access_token']
     refresh_token = response.json()['refresh_token']
-    print(f"Response Code: {response.status_code}")
-    print(f"Access Token: {access_token}")
-    print(f"Refresh Token: {refresh_token}\n")
+    print(f"Response Code: {response.status_code}\n")
     # Write both tokens to file
-    with open(USER_TOKENS_FILE, 'w') as f:
+    with private_file(USER_TOKENS_FILE) as f:
         f.write(json.dumps(response.json()))
 
 # Utility Function to Refresh Token
@@ -255,15 +261,18 @@ def new_token():
     }
     response = requests.post('https://auth.tesla.com/oauth2/v3/token',
                     data=data, headers=headers)
-    # Extract access_token and refresh_token from this response
-    access_token = response.json()['access_token']
-    refresh_token = response.json()['refresh_token']
     print(f"  Response Code: {response.status_code}")
-    print(f"  Access Token: {access_token}")
-    print(f"  Refresh Token: {refresh_token}\n")
+    tokens = response.json() if response.status_code == 200 else {}
+    if not tokens.get('access_token') or not tokens.get('refresh_token'):
+        print("ERROR: Tesla did not refresh the token. The saved tokens were not changed.")
+        print(f"       If this keeps happening, delete {USER_TOKENS_FILE} and run this script to log in again.")
+        exit(1)
+    access_token = tokens['access_token']
+    refresh_token = tokens['refresh_token']
+    print("  Token refreshed.\n")
     # Write both tokens to file
-    with open(USER_TOKENS_FILE, 'w') as f:
-        f.write(json.dumps(response.json()))
+    with private_file(USER_TOKENS_FILE) as f:
+        f.write(json.dumps(tokens))
 
 # Step 3E - Get list of Sites
 #   Get a list of sites associated with the account.
