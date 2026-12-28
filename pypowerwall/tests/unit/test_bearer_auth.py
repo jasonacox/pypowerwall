@@ -448,6 +448,36 @@ class FakeGateway:
             return resp
 
 
+class SpyLock:
+    """An RLock that reports when a second thread asks for it, and can run a
+    callback right after it is released."""
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._owner = None
+        self._depth = 0
+        self.contended = threading.Event()
+        self.on_release = None
+
+    def __enter__(self):
+        if self._owner not in (None, threading.get_ident()):
+            self.contended.set()
+        self._lock.acquire()
+        self._depth += 1
+        self._owner = threading.get_ident()
+        return self
+
+    def __exit__(self, *exc):
+        self._depth -= 1
+        done = self._depth == 0
+        if done:
+            self._owner = None
+        self._lock.release()
+        if done and self.on_release:
+            callback, self.on_release = self.on_release, None
+            callback()
+
+
 def run_together(count, call):
     """Run ``call`` on ``count`` threads and return their results."""
     results = []
@@ -462,6 +492,20 @@ def run_together(count, call):
 
 class TestBearerConcurrentLogin:
     """An expired token is refused for every request in flight; they share one login."""
+
+    def test_request_refused_during_a_login_waits_for_its_result(self):
+        """The second request reaches the lock while the first is logging in. It
+        has to check for a new login after getting the lock, not before."""
+        api = make_tedapi("bearer")
+        api.session = gateway = FakeGateway(workers=2)
+        api._bearer_lock = SpyLock()
+        gateway.login_gate = api._bearer_lock.contended  # finish only then
+
+        results = run_together(2, lambda: api._authenv_post(b"q"))
+
+        assert api._bearer_lock.contended.is_set()
+        assert results == [b"ok"] * 2
+        assert gateway.logins == 1
 
     def test_expired_token_logs_in_once_and_every_request_succeeds(self):
         api = make_tedapi("bearer")
@@ -603,6 +647,31 @@ class TestBearerLogin:
         assert api.session.get.call_args[1]["headers"] == {"Authorization": "Bearer OLD"}
         assert api.token == "NEW"
         assert api.session.headers["Authorization"] == "Bearer NEW"
+
+    def test_logout_stays_on_the_old_session_when_connect_replaces_it(self):
+        """connect() swaps the session right after the logout has let go of the
+        lock: the logout goes to the old session and leaves the new login alone."""
+        api = make_tedapi("bearer")
+        old, new = api.session, MagicMock()
+        old.headers = {"Authorization": "Bearer OLD"}
+        new.headers = {}
+        new.post.return_value = MagicMock(status_code=200, json=lambda: {"token": "NEW"})
+        api.token = "OLD"
+
+        def reconnect():
+            api.session = new
+            api._bearer_login()
+
+        api._bearer_lock = SpyLock()
+        api._bearer_lock.on_release = reconnect
+
+        api._bearer_logout()
+
+        assert old.get.call_args[1]["headers"] == {"Authorization": "Bearer OLD"}
+        assert "Authorization" not in old.headers
+        new.get.assert_not_called()
+        assert api.token == "NEW"
+        assert new.headers["Authorization"] == "Bearer NEW"
 
     def test_logout_survives_network_error(self):
         """Best-effort: a failed logout must not raise into shutdown paths."""
