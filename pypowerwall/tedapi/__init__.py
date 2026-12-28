@@ -122,6 +122,8 @@ GATEWAY_START_TIME_TOLERANCE_S: Final[float] = 600.0
 
 # Rate Limit Codes
 BUSY_CODES: Final[List[HTTPStatus]] = [HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.SERVICE_UNAVAILABLE]
+# Pause after a rate-limited bearer login that has no usable Retry-After (seconds)
+BEARER_LOGIN_PAUSE: Final[float] = 60.0
 RETRY_FORCE_CODES: Final[List[int]] = [int(i) for i in [
     HTTPStatus.BAD_GATEWAY,
     HTTPStatus.GATEWAY_TIMEOUT,
@@ -512,6 +514,12 @@ class TEDAPI:
         # Bearer auth support.
         self.auth_mode = AuthMode.coerce(auth_mode)  # raises on unknown values
         self.token = None  # Bearer token (only used in bearer mode)
+        # Bearer login state, written only under _bearer_lock. An RLock because
+        # _bearer_relogin() calls _bearer_login() while holding it.
+        self._bearer_lock = threading.RLock()
+        self._bearer_login_count = 0        # login attempts so far
+        self._bearer_login_ok = False       # result of the last one
+        self._bearer_cooldown_until = 0.0   # time.monotonic() deadline
         if self.auth_mode == AuthMode.BEARER and v1r:
             raise ValueError(f"auth_mode='{self.auth_mode}' is incompatible with v1r mode")
         # Bearer is the AuthEnvelope transport modality that needs the pre-signed
@@ -2325,7 +2333,27 @@ class TEDAPI:
             return None
 
     def _bearer_login(self):
-        """Authenticate via /api/login/Basic and store a Bearer token on the session."""
+        """Authenticate via /api/login/Basic and store a Bearer token on the session.
+
+        One login runs at a time. Raises on failure, and without contacting the
+        gateway during the pause after a rate-limited login (429/503)."""
+        with self._bearer_lock:
+            paused = self._bearer_cooldown_until - time.monotonic()
+            if paused > 0:
+                raise ConnectionError(
+                    f"Bearer logins are paused for {paused:.0f}s: the gateway is rate limiting them")
+            self._bearer_login_ok = False
+            try:
+                self._attempt_bearer_login()
+                self._bearer_login_ok = True
+            finally:
+                self._bearer_login_count += 1
+
+    def _attempt_bearer_login(self):
+        """_bearer_login() body, for a caller that holds _bearer_lock."""
+        # connect() can replace self.session during the login; the token goes
+        # to the session that asked for it, and connect() logs in for the new one.
+        session = self.session
         url = f'https://{self.gw_ip}/api/login/Basic'
         payload = {
             "username": "installer",
@@ -2334,29 +2362,57 @@ class TEDAPI:
             "clientInfo": {"timezone": self.timezone},
         }
         log.debug(f"Bearer login to {url}")
-        r = self.session.post(url, json=payload, timeout=self.timeout)
+        r = session.post(url, json=payload, timeout=self.timeout)
+        if r.status_code in BUSY_CODES:
+            from .tedapi_v1r import _parse_retry_after
+            pause = _parse_retry_after(getattr(r, 'headers', None)) or BEARER_LOGIN_PAUSE
+            self._bearer_cooldown_until = time.monotonic() + pause
+            raise ConnectionError(
+                f"Bearer login rate limited ({int(r.status_code)}), pausing logins for {pause:.0f}s")
         r.raise_for_status()
         data = r.json()
         if "token" not in data:
             raise ValueError("Login response missing 'token' field")
         self.token = data["token"]
-        self.session.headers["Authorization"] = f"Bearer {self.token}"
+        session.headers["Authorization"] = f"Bearer {self.token}"
         log.debug(f"Bearer token acquired ({len(self.token)} chars)")
+
+    def _bearer_relogin(self, login_count: int) -> bool:
+        """Login after a 401/403, once for all requests that were in flight.
+
+        ``login_count`` is _bearer_login_count from before the request was sent:
+        if it has changed since, another thread has logged in and its result is
+        returned."""
+        with self._bearer_lock:
+            if self._bearer_login_count != login_count:
+                return self._bearer_login_ok
+            if time.monotonic() < self._bearer_cooldown_until:
+                log.debug("Bearer login skipped: paused after a rate limit")
+                return False
+            try:
+                self._bearer_login()
+                return True
+            except Exception as e:
+                log.error(f"Bearer re-authentication failed: {e}")
+                return False
 
     def _bearer_logout(self):
         """Invalidate the Bearer token session (best-effort)."""
-        if not self.token:
-            return
+        with self._bearer_lock:
+            token, self.token = self.token, None
+            if not token:
+                return
+            session = self.session
+            session.headers.pop("Authorization", None)
+        # Outside the lock, so a slow gateway can't hold up another thread's login
         try:
-            self.session.get(
+            session.get(
                 f'https://{self.gw_ip}/api/logout',
-                headers={"Authorization": f"Bearer {self.token}"},
+                headers={"Authorization": f"Bearer {token}"},
                 timeout=self.timeout,
             )
-        except Exception:
-            pass
-        self.token = None
-        self.session.headers.pop("Authorization", None)
+        except Exception as e:
+            log.debug(f"Bearer logout failed: {e}")
 
     def _authenv_post(self, envelope_bytes: bytes, url_suffix: str = '/tedapi/v1') -> Optional[bytes]:
         """Bearer transport: wrap bare MessageEnvelope bytes in an AuthEnvelope,
@@ -2374,15 +2430,17 @@ class TEDAPI:
         data = auth.SerializeToString()
 
         url = f'https://{self.gw_ip}{url_suffix}'
+        login_count = self._bearer_login_count  # before the token is sent
         r = self.session.post(url, data=data, timeout=self.timeout)
         if r.status_code in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
             # Bearer token expired/rejected -> silently re-login once and retry.
             log.debug("Bearer token expired or rejected, re-authenticating...")
+            if not self._bearer_relogin(login_count):
+                return None
             try:
-                self._bearer_login()
                 r = self.session.post(url, data=data, timeout=self.timeout)
             except Exception as e:
-                log.error(f"Bearer re-authentication failed: {e}")
+                log.error(f"Error posting to {url_suffix} after a Bearer login: {e}")
                 return None
         if r.status_code in BUSY_CODES:
             self.pwcooldown = time.perf_counter() + 300
