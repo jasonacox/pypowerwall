@@ -1,10 +1,13 @@
 # RELEASE NOTES
 
-## Unreleased
+## v0.28.5 - Bearer Login and FleetAPI Setup Fixes
 
-* fix(tools): `tools/fleetapi/setup.py` refreshes an expired user token and goes on, for a 401 as well as a 403. It stopped with an error before (#507).
-* fix(tools): the scripts in `tools/fleetapi` no longer print the client secret, tokens or private key, and they save them in files only you can read. When Tesla refuses to refresh a token, they say so instead of stopping with a traceback, and the saved tokens stay as they were, also when a write is interrupted.
-* fix(tedapi): bearer mode (solar-only gateways) logs in once when the token expires, and all requests in flight use the new token. Each request logged in on its own before, which replaced the others' token, so most of them failed. When the gateway rate limits a login (429 or 503), logins now pause for its `Retry-After`, or 60 seconds, instead of repeating with every request. Basic and v1r modes are unchanged.
+Two sets of fixes. Bearer mode, for solar-only gateways, now shares one login between requests and backs off when the gateway limits logins. The FleetAPI setup scripts recover from an expired token and keep your secrets off the screen. Nothing changes for Powerwall setups in basic or v1r mode. Thank you @monlex13 for a first contribution that fixed the expired token! (Patch bump: bug fixes only.)
+
+* fix(tedapi): bearer mode (solar-only gateways) logs in once when the token expires, and all requests in flight use the new token. Each request logged in on its own before, which replaced the others' token, so most of them failed. When the gateway rate limits a login (429 or 503), logins now pause for its `Retry-After`, or 60 seconds, instead of repeating with every request. Basic and v1r modes are unchanged (#511).
+* fix(tools): `tools/fleetapi/setup.py` refreshes an expired user token and goes on, for a 401 as well as a 403. It stopped with an error before. Thanks @monlex13 (#507).
+* fix(tools): the scripts in `tools/fleetapi` no longer print the client secret, tokens or private key, and they save them in files only you can read. When Tesla refuses to refresh a token, they say so instead of stopping with a traceback, and the saved tokens stay as they were, also when a write is interrupted (#509).
+* Library version bumped to `0.28.5`
 
 ## v0.28.4 - Strings and Inverter Power Back on Firmware 27.2.0
 
