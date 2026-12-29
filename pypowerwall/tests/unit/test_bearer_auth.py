@@ -7,7 +7,8 @@ Covers the bearer auth-mode code paths, mocked at the transport boundary
   2. _init_session() auth wiring (HTTP Basic only in basic mode).
   3. _authenv_post() AuthEnvelope wrap/unwrap of bare MessageEnvelope bytes,
      including the gzip, busy-code and malformed-response failure paths.
-  4. Bearer 401/403 re-authentication: re-login once and retry, never loop.
+  4. Bearer 401/403 re-authentication: re-login once and retry, never loop;
+     one login for concurrent requests, and a pause after a rate-limited one.
   5. The _post_tedapi() bearer route — the Message/Tail wrapper is stripped to
      the bare envelope there (shared with v1r; no AuthEnvelope type-pun of the
      request) — and the _parse_response() / get_config() branches that read a
@@ -23,6 +24,8 @@ V2026_06 protobuf schema); it is unrelated to the removed "presence" auth mode.
 """
 import gzip
 import logging
+import threading
+import time
 from http import HTTPStatus
 from unittest.mock import MagicMock, patch
 
@@ -404,6 +407,176 @@ class TestBearerReAuth:
         assert api.pwcooldown > 0
 
 
+class FakeGateway:
+    """A thread-safe session stand-in: requests need the newest token, and
+    login() decides how each login is answered."""
+
+    def __init__(self, login_status=HTTPStatus.OK, login_headers=None, workers=1):
+        self.headers = {"Authorization": "Bearer EXPIRED"}
+        self.login_status, self.login_headers = login_status, login_headers or {}
+        self.logins = 0
+        self.valid = None
+        self.login_gate = None  # login() waits here, when a test sets it
+        self._lock = threading.Lock()
+        # Every worker's first request is refused before any login starts
+        self._first = threading.Barrier(workers)
+        self._local = threading.local()
+
+    def post(self, url, json=None, data=None, timeout=None):
+        if url.endswith("/api/login/Basic"):
+            return self._login()
+        sent = self.headers.get("Authorization")
+        if not getattr(self._local, "seen", False):
+            self._local.seen = True
+            self._first.wait(10)
+        if sent != self.valid:
+            return mock_response(b"", HTTPStatus.UNAUTHORIZED)
+        return mock_response(auth_wrapped(b"ok"))
+
+    def _login(self):
+        if self.login_gate:
+            self.login_gate.wait(10)
+        with self._lock:
+            self.logins += 1
+            resp = MagicMock(status_code=self.login_status, headers=self.login_headers)
+            if self.login_status == HTTPStatus.OK:
+                token = f"T{self.logins}"
+                self.valid = f"Bearer {token}"
+                resp.json = lambda: {"token": token}
+            else:
+                resp.raise_for_status.side_effect = RuntimeError(f"HTTP {int(self.login_status)}")
+            return resp
+
+
+class SpyLock:
+    """An RLock that reports when a second thread asks for it, and can run a
+    callback right after it is released."""
+
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._owner = None
+        self._depth = 0
+        self.contended = threading.Event()
+        self.on_release = None
+
+    def __enter__(self):
+        if self._owner not in (None, threading.get_ident()):
+            self.contended.set()
+        self._lock.acquire()
+        self._depth += 1
+        self._owner = threading.get_ident()
+        return self
+
+    def __exit__(self, *exc):
+        self._depth -= 1
+        done = self._depth == 0
+        if done:
+            self._owner = None
+        self._lock.release()
+        if done and self.on_release:
+            callback, self.on_release = self.on_release, None
+            callback()
+
+
+def run_together(count, call):
+    """Run ``call`` on ``count`` threads and return their results."""
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(call())) for _ in range(count)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(20)
+    assert len(results) == count, "a request hung or raised"
+    return results
+
+
+class TestBearerConcurrentLogin:
+    """An expired token is refused for every request in flight; they share one login."""
+
+    def test_request_refused_during_a_login_waits_for_its_result(self):
+        """The second request reaches the lock while the first is logging in. It
+        has to check for a new login after getting the lock, not before."""
+        api = make_tedapi("bearer")
+        api.session = gateway = FakeGateway(workers=2)
+        api._bearer_lock = SpyLock()
+        gateway.login_gate = api._bearer_lock.contended  # finish only then
+
+        results = run_together(2, lambda: api._authenv_post(b"q"))
+
+        assert api._bearer_lock.contended.is_set()
+        assert results == [b"ok"] * 2
+        assert gateway.logins == 1
+
+    def test_expired_token_logs_in_once_and_every_request_succeeds(self):
+        api = make_tedapi("bearer")
+        api.session = gateway = FakeGateway(workers=8)
+
+        results = run_together(8, lambda: api._authenv_post(b"q"))
+
+        assert results == [b"ok"] * 8
+        assert gateway.logins == 1
+
+    def test_failed_login_is_shared_too(self):
+        api = make_tedapi("bearer")
+        api.session = gateway = FakeGateway(HTTPStatus.UNAUTHORIZED, workers=8)
+
+        assert run_together(8, lambda: api._authenv_post(b"q")) == [None] * 8
+        assert gateway.logins == 1
+
+        # A failure that isn't a rate limit doesn't stop the next request's login
+        gateway._first = threading.Barrier(1)
+        gateway.login_status = HTTPStatus.OK
+        assert api._authenv_post(b"q") == b"ok"
+        assert gateway.logins == 2
+
+    def test_token_goes_to_the_session_that_logged_in(self):
+        """connect() replacing the session mid-login must not put an old login's
+        token on the new session."""
+        api = make_tedapi("bearer")
+        api.session = old = FakeGateway()
+        old.login_gate = threading.Event()
+        login = threading.Thread(target=api._bearer_login)
+        login.start()
+        new = MagicMock(headers={})
+        deadline = time.monotonic() + 10
+        while api._bearer_lock.acquire(blocking=False):  # until the login holds it
+            api._bearer_lock.release()
+            assert time.monotonic() < deadline
+            time.sleep(0.001)
+        time.sleep(0.05)  # let it read the session it logs in with
+        api.session = new
+        old.login_gate.set()
+        login.join(10)
+
+        assert old.headers["Authorization"] == "Bearer T1"
+        assert "Authorization" not in new.headers
+
+
+class TestBearerLoginRateLimit:
+    """429/503 on the login pauses logins instead of repeating them per request."""
+
+    @pytest.mark.parametrize("status", [HTTPStatus.TOO_MANY_REQUESTS, HTTPStatus.SERVICE_UNAVAILABLE])
+    @pytest.mark.parametrize("headers,pause", [({}, 60), ({"Retry-After": "7"}, 7), ({"Retry-After": "junk"}, 60)])
+    def test_logins_pause_then_resume(self, status, headers, pause):
+        api = make_tedapi("bearer")
+        api.session = gateway = FakeGateway(status, headers)
+        clock = MagicMock(return_value=1000.0)
+
+        with patch("pypowerwall.tedapi.time.monotonic", clock):
+            assert [api._authenv_post(b"q") for _ in range(5)] == [None] * 5
+            assert gateway.logins == 1
+            with pytest.raises(ConnectionError, match="paused"):
+                api._bearer_login()  # connect() and api_login_basic() wait too
+            assert gateway.logins == 1
+
+            gateway.login_status = HTTPStatus.OK
+            clock.return_value = 1000.0 + pause - 0.5
+            assert api._authenv_post(b"q") is None
+            clock.return_value = 1000.0 + pause
+            assert api._authenv_post(b"q") == b"ok"
+        assert gateway.logins == 2
+
+
 class TestBearerLogin:
     """_bearer_login()/_bearer_logout() token handling."""
 
@@ -460,6 +633,45 @@ class TestBearerLogin:
         api._bearer_logout()
 
         api.session.get.assert_not_called()
+
+    def test_logout_keeps_a_login_made_meanwhile(self):
+        """Only the old token is logged out; a new one stays on the session."""
+        api = make_tedapi("bearer")
+        api.session.headers = {"Authorization": "Bearer OLD"}
+        api.token = "OLD"
+        api.session.post.return_value = MagicMock(status_code=200, json=lambda: {"token": "NEW"})
+        api.session.get.side_effect = lambda *a, **k: api._bearer_login()
+
+        api._bearer_logout()
+
+        assert api.session.get.call_args[1]["headers"] == {"Authorization": "Bearer OLD"}
+        assert api.token == "NEW"
+        assert api.session.headers["Authorization"] == "Bearer NEW"
+
+    def test_logout_stays_on_the_old_session_when_connect_replaces_it(self):
+        """connect() swaps the session right after the logout has let go of the
+        lock: the logout goes to the old session and leaves the new login alone."""
+        api = make_tedapi("bearer")
+        old, new = api.session, MagicMock()
+        old.headers = {"Authorization": "Bearer OLD"}
+        new.headers = {}
+        new.post.return_value = MagicMock(status_code=200, json=lambda: {"token": "NEW"})
+        api.token = "OLD"
+
+        def reconnect():
+            api.session = new
+            api._bearer_login()
+
+        api._bearer_lock = SpyLock()
+        api._bearer_lock.on_release = reconnect
+
+        api._bearer_logout()
+
+        assert old.get.call_args[1]["headers"] == {"Authorization": "Bearer OLD"}
+        assert "Authorization" not in old.headers
+        new.get.assert_not_called()
+        assert api.token == "NEW"
+        assert new.headers["Authorization"] == "Bearer NEW"
 
     def test_logout_survives_network_error(self):
         """Best-effort: a failed logout must not raise into shutdown paths."""
