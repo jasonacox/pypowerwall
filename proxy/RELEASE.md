@@ -1,5 +1,9 @@
 ## pyPowerwall Proxy Release Notes
 
+### Proxy t123 (29 Dec 2026)
+
+* Upgraded to pyPowerwall v0.28.5 - see the library release notes. With `PW_TEDAPI_AUTH_MODE=bearer` (solar-only Tesla inverters), requests share one login when it expires, and logins pause when the gateway limits them. Other connection modes are unchanged.
+
 ### Proxy t122 (18 Dec 2026)
 
 * Upgraded to pyPowerwall v0.28.4 - see the library release notes. Solar strings, inverter power, per-Powerwall energy and grid readings are back on gateway firmware 27.2.0. Other firmware is unchanged.
