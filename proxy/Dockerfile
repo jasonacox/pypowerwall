@@ -30,7 +30,8 @@ RUN if command -v apk > /dev/null; then \
 
 # Install pypowerwall and proxy dependencies
 COPY requirements.txt /tmp/requirements.txt
-RUN pip3 install --no-cache-dir -r /tmp/requirements.txt
+# --timeout: emulated platforms download slowly, and pip gives up after 15 s
+RUN pip3 install --no-cache-dir --timeout 120 -r /tmp/requirements.txt
 
 # Copy proxy server files (only runtime-needed files)
 COPY server.py transform.py __init__.py localhost.pem /app/
