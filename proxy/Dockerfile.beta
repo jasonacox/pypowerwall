@@ -28,7 +28,8 @@ RUN if command -v apk > /dev/null; then \
     fi
 
 COPY beta.txt /app/requirements.txt
-RUN pip3 install --no-cache-dir -r requirements.txt
+# --timeout: see Dockerfile
+RUN pip3 install --no-cache-dir --timeout 120 -r requirements.txt
 
 # Copy proxy server files (only runtime-needed files)
 COPY server.py transform.py __init__.py localhost.pem /app/
