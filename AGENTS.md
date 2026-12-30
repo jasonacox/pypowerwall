@@ -41,7 +41,7 @@ If a fix seems to require a breaking change, stop and flag it for the maintainer
 pypowerwall should be easy and intuitive, both for someone connecting to their Powerwall for the first time and for a developer calling the library. If a change makes it harder or more confusing to use, it has failed, however good the code is.
 
 - **Good defaults**: the common case needs no extra options or steps. Add an option only when there is no good default.
-- **Clear errors**: say what went wrong in plain words and, where possible, what to do next. Existing failure return values stay as they are (see above), so put the explanation in the log or the command line output.
+- **Clear errors**: say what went wrong in plain words and, where possible, what to do next. Existing failure return values stay as they are (see above), so put the explanation in the log (library) or the output (command line and proxy).
 - **No surprises**: names, arguments, return values and output match the rest of the library, in every connection mode.
 - **Try it as a user**: before opening a PR, run the command, call the method or open the proxy page the way a user would. If the output changes, show it before and after in the PR.
 
