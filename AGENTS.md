@@ -36,6 +36,15 @@ This library and its proxy are depended on by [Powerwall-Dashboard](https://gith
 
 If a fix seems to require a breaking change, stop and flag it for the maintainer instead.
 
+## Design Principle: Users and Developers First
+
+pypowerwall should be easy and intuitive, both for someone connecting to their Powerwall for the first time and for a developer calling the library. If a change makes it harder or more confusing to use, it has failed, however good the code is.
+
+- **Good defaults**: the common case needs no extra options or steps. Add an option only when there is no good default.
+- **Clear errors**: say what went wrong in plain words and, where possible, what to do next. Existing failure return values stay as they are (see above), so put the explanation in the log (library) or the output (command line and proxy).
+- **No surprises**: names, arguments, return values and output match the rest of the library, in every connection mode.
+- **Try it as a user**: before opening a PR, run the command, call the method or open the proxy page the way a user would. If the output changes, show it before and after in the PR.
+
 ## Code Style
 
 The library predates auto-formatters and is linted with **pylint** (not Black). Match the file you are editing:
@@ -159,6 +168,7 @@ Give the reviewer this prompt, plus one or two questions about the riskiest part
 > 5. **Secrets**: can a password, token or key reach a log, a response or a world-readable file?
 > 6. **Tests**: break the new code on purpose. Does a test fail? Could any test fail just because the machine is slow?
 > 7. **Scope**: what could be removed without losing the feature or fix?
+> 8. **Ease of use**: use the change as a new user or developer would. Is anything confusing, surprising or harder than before? Does each error say what to do next?
 >
 > Report only findings you reproduced, each with file, line, severity and a fix. List anything you could not test, such as behavior on real Powerwalls. End with **Approve** or **Request changes**.
 
