@@ -178,6 +178,31 @@ class TestMode4HybridTEDAPI:
         # gw_pwd is last positional arg
         assert call_args.args[-1] == "ABCDELNDYT"
 
+    def test_hybrid_passes_wifi_host_to_local(self, mock_clients):
+        """Hybrid mode should pass wifi_host to PyPowerwallLocal for bridge TEDAPI."""
+        import pypowerwall
+        pw = pypowerwall.Powerwall(
+            host="192.168.180.2",
+            password="LNDYT",
+            gw_pwd="ABCDELNDYT",
+            wifi_host="192.168.180.32",
+        )
+        call_args = mock_clients['local'].call_args
+        assert call_args.args[0] == "192.168.180.2"
+        assert call_args.args[1] == "LNDYT"
+        assert call_args.args[-1] == "ABCDELNDYT"
+        assert call_args.kwargs.get('wifi_host') == "192.168.180.32"
+
+    def test_hybrid_without_wifi_host_keeps_old_local_call_shape(self, mock_clients):
+        """Without wifi_host, PyPowerwallLocal gets the pre-existing call shape."""
+        import pypowerwall
+        pypowerwall.Powerwall(
+            host="192.168.91.1",
+            password="LNDYT",
+            gw_pwd="ABCDELNDYT",
+        )
+        assert mock_clients['local'].call_args.kwargs == {}
+
     def test_hybrid_without_gw_pwd_is_local_only(self, mock_clients):
         """Password only (no gw_pwd) should still use Local client but no TEDAPI."""
         import pypowerwall

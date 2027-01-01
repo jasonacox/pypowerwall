@@ -53,7 +53,9 @@ This pyPowerwall Caching Proxy handles authentication to the Powerwall Gateway a
             --restart unless-stopped \
             jasonacox/pypowerwall
 
-        # Note for TEDAPI hybrid mode PW_HOST must be set to 192.168.91.1
+        # Note for TEDAPI hybrid mode: set PW_HOST to the gateway's wired/LAN
+        # address and PW_WIFI_HOST to the LAN address of a transparent WiFi bridge
+        # forwarding to 192.168.91.1:443 (or set PW_HOST=192.168.91.1 directly)
 
     # Cloud Mode Setup - Basic Metrics for all Powerwall and Solar Only Systems
         docker run \
@@ -290,7 +292,7 @@ UI and Advanced Settings
 * PW_SITEID - For `cloud mode`, if you have multiple sites configured, use this site ID (unset by default)
 * PW_CONTROL_SECRET - If provided, will activate the Powerwall control commands to adjust Powerwall backup reserve level and mode (disabled by default)
 * PW_RSA_KEY_PATH - Path to RSA-4096 private key PEM for v1r LAN mode ("")
-* PW_WIFI_HOST - Optional WiFi TEDAPI host for v1r mode: follower Powerwalls are queried over it, and it is the fallback if the wired LAN goes down ("")
+* PW_WIFI_HOST - Optional WiFi TEDAPI host for v1r mode (follower Powerwalls are queried over it, and it is the fallback if the wired LAN goes down) and for hybrid mode when `PW_HOST` is not `192.168.91.1` (or `:443`): set `PW_HOST` to the gateway's LAN/local-API address and `PW_WIFI_HOST` to the gateway's WiFi address or the LAN address of a transparent bridge forwarding to `192.168.91.1:443` ("")
 * PW_FAILOVER - Fall back between transports and modes ("yes"). Set to "no" to pin the configured transports: the v1r leader stays on the wired LAN instead of switching to `PW_WIFI_HOST`, a failed request returns no data instead of being rerouted, and the proxy never falls back from local to FleetAPI or Cloud mode (at startup it retries the configured mode until it connects)
 * PW_FLEETAPI_HTTP - Force HTTP/1.1 for all Tesla FleetAPI requests ("" = HTTP/2 default). Escape hatch for intermittent HTTP/2 connection-reuse errors (`COMPRESSION_ERROR`, h2 state errors) seen on some EU sites (#433); FleetAPI mode only
 * PW_TEDAPI_API_VERSION - TEDAPI query/protobuf set: "V2024_06" (default, legacy QueryType path) or "V2026_06" (pre-signed GraphQL / bearer path) ("V2024_06"). Keep "V2024_06" unless you use bearer mode: the Powerwall 3 temperatures, fans and battery health, and the gateway uptime in `/api/status`, are only available with "V2024_06".

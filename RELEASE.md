@@ -1,5 +1,9 @@
 # RELEASE NOTES
 
+## Unreleased
+
+* fix(local): hybrid TEDAPI now uses `wifi_host` when `host` is not `192.168.91.1` (or `192.168.91.1:443`), so a transparent WiFi bridge forwarding to `192.168.91.1:443` (e.g. an ESP32 WiFi bridge) enables hybrid mode instead of silently falling back to Local. Existing `192.168.91.1` / `:443` hosts, local-only setups, and non-`192.168.91.1` hosts without `wifi_host` are unchanged.
+
 ## v0.28.5 - Bearer Login and FleetAPI Setup Fixes
 
 Two sets of fixes. Bearer mode, for solar-only gateways, now shares one login between requests and backs off when the gateway limits logins. The FleetAPI setup scripts recover from an expired token and keep your secrets off the screen. Nothing changes for Powerwall setups in basic or v1r mode. Thank you @monlex13 for a first contribution that fixed the expired token! (Patch bump: bug fixes only.)

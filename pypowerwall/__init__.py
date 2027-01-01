@@ -41,7 +41,9 @@
                                 indefinitely until a connection succeeds (daemon use)
     gw_pwd = None             # TEG Gateway password (used for local mode access to tedapi)
     rsa_key_path = None       # Path to RSA-4096 private key for v1r LAN TEDapi access
-    wifi_host = None          # WiFi TEDAPI host for follower fallback and signed v1r
+    wifi_host = None          # WiFi TEDAPI host for follower fallback, signed v1r,
+                                and hybrid TEDAPI when host is not
+                                192.168.91.1 (or 192.168.91.1:443)
     tedapi_api_version = "V2024_06"  # TEDAPI query/protobuf set
     tedapi_auth_mode = "basic"       # TEDAPI auth: "basic" or "bearer"
     failover = True           # Switch transports/modes automatically on failure
@@ -191,7 +193,10 @@ class Powerwall(object):
             gw_pwd       = Full gateway password from QR sticker; used for TEDAPI (mode 4)
                            and auto-derived (last 5 chars) for v1r login (mode 5)
             rsa_key_path = Path to RSA-4096 private key PEM for v1r LAN TEDapi access
-            wifi_host    = WiFi TEDAPI host for follower fallback and signed WiFi-v1r
+            wifi_host    = WiFi TEDAPI host for follower fallback and signed WiFi-v1r,
+                           and for hybrid TEDAPI when host is not 192.168.91.1
+                           (or 192.168.91.1:443; e.g. the LAN address of a
+                           transparent WiFi bridge forwarding to 192.168.91.1:443)
             tedapi_api_version = TEDAPI query/protobuf set ("V2024_06" or "V2026_06")
             tedapi_auth_mode = TEDAPI authentication mode: "basic" (default) HTTP
                            Basic Auth to 192.168.91.1, which is only reachable
@@ -249,7 +254,7 @@ class Powerwall(object):
         self.mode = "unknown"
         self.gw_pwd = gw_pwd # TEG Gateway password for TEDAPI mode
         self.rsa_key_path = rsa_key_path  # RSA key for v1r LAN TEDapi
-        self.wifi_host = wifi_host  # WiFi TEDAPI host for v1r wifi fallback
+        self.wifi_host = wifi_host  # WiFi TEDAPI host for v1r wifi fallback and hybrid TEDAPI
         # TEDAPIApiVersion.V2024_06 (default) or .V2026_06; coerce str inputs.
         self.tedapi_api_version = TEDAPIApiVersion.coerce(tedapi_api_version)
         # basic / bearer for TEDAPI; coerce str inputs (raises on bad).
@@ -420,9 +425,13 @@ class Powerwall(object):
                                                         failover=self.failover)
                     else:  # Hybrid (password + gw_pwd) or local-only (password only)
                         self.tedapi_mode = "hybrid"
+                        # Only pass the new keyword when set, so callers without
+                        # wifi_host (and test doubles of PyPowerwallLocal) keep
+                        # the exact pre-existing call shape.
+                        local_kwargs = {"wifi_host": self.wifi_host} if self.wifi_host else {}
                         self.client = PyPowerwallLocal(self.host, self.password, self.email, self.timezone, self.timeout,
                                                        self.pwcacheexpire, self.poolmaxsize, self.authmode, self.cachefile,
-                                                       self.gw_pwd)
+                                                       self.gw_pwd, **local_kwargs)
                     self.client.authenticate()
                     self.cloudmode = self.fleetapi = False
                     self.tedapi = self.client.tedapi

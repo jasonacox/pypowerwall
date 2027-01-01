@@ -75,7 +75,7 @@ pw = pypowerwall.Powerwall(
 - `retry_modes`: Retry connection attempts
 - `gw_pwd`: Full gateway password from QR sticker (used for TEDAPI and v1r modes; last 5 chars auto-derived for Basic login)
 - `rsa_key_path`: Path to RSA-4096 private key for v1r LAN TEDAPI mode (Powerwall 3 on the LAN, wired or Wi-Fi client)
-- `wifi_host`: Optional WiFi TEDAPI host used for follower queries in v1r mode and, with `wifi_v1r_fallback`, the strict signed leader route after LAN failover
+- `wifi_host`: Optional WiFi TEDAPI host. In v1r mode it is used for follower queries and, with `wifi_v1r_fallback`, the strict signed leader route after LAN failover. In hybrid mode, when `host` is not `192.168.91.1` (or `192.168.91.1:443`), set `host` to the gateway's LAN/local-API address and `wifi_host` to the gateway's WiFi address or the LAN address of a transparent bridge forwarding to `192.168.91.1:443`
 - `tedapi_api_version`: TEDAPI query/protobuf set — `"V2024_06"` (default, legacy QueryType path) or `"V2026_06"` (pre-signed GraphQL / bearer path)
 - `tedapi_auth_mode`: TEDAPI authentication — `"basic"` (default, WiFi access point) or `"bearer"` (solar-only gateways over the wired LAN)
 - `failover`: Switch automatically when the configured transport fails (default: True). `connect()` falls back across modes (local → fleetapi → cloud), and in v1r mode with a `wifi_host` the leader's queries move to the WiFi host while the wired LAN is down and back when it recovers. `False` is strict: only the configured mode and transport are used, and a failed request returns `None` (followers still use `wifi_host`, their only route in v1r mode)
