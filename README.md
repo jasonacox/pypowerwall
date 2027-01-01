@@ -103,7 +103,7 @@ python3 -m pypowerwall setup -headless
 
 ### TEDAPI Mode - Option 4
 
-With version v0.10.0+, pypowerwall can access the TEDAPI endpoint on the Gateway over **Wi-Fi**. This API offers additional metrics related to string data, voltages, and alerts. You will need the Gateway Wi‑Fi password (found on the QR sticker on the Powerwall Gateway) and network access to `192.168.91.1` (either via the Gateway’s Wi‑Fi AP or a static route from your LAN).
+With version v0.10.0+, pypowerwall can access the TEDAPI endpoint on the Gateway over **Wi-Fi**. This API offers additional metrics related to string data, voltages, and alerts. You will need the Gateway Wi‑Fi password (found on the QR sticker on the Powerwall Gateway) and network access to the gateway's TEDAPI address `192.168.91.1` (directly via the Gateway’s Wi‑Fi AP, via a static route from your LAN, or through a transparent Wi‑Fi bridge).
 
 #### Full vs Hybrid TEDAPI
 
@@ -111,12 +111,15 @@ Option 4 operates in two sub-modes depending on which credentials you provide:
 
 * **Full TEDAPI** — Set only `gw_pwd` (leave `password` empty). Uses the full Gateway Wi‑Fi password for HTTP Basic Auth directly to the TEDAPI protobuf endpoint. Works on PW2/+/3.
 * **Hybrid TEDAPI** — Set both `password` (last 5 chars) and `gw_pwd`. The customer password authenticates via `/api/login/Basic` for standard JSON API access, while `gw_pwd` enables TEDAPI for supplemental vitals data (string voltages, per‑device alerts, etc.). Useful on PW2/+ where the customer API provides data that TEDAPI does not.
+  * When `host` is `192.168.91.1` (or `192.168.91.1:443`), TEDAPI uses that address.
+  * When `host` is the gateway's LAN/local-API address, set `wifi_host` (proxy: `PW_WIFI_HOST`) to the gateway Wi‑Fi address or the LAN address of a transparent bridge forwarding to `192.168.91.1:443` (for example an ESP32 Wi‑Fi bridge).
 
 #### Network Requirements (Wi-Fi)
 
-Your machine must be able to reach `192.168.91.1`. Options:
+Your machine (or a transparent bridge it connects to) must be able to reach `192.168.91.1`. Options:
 * Connect directly to the Gateway’s Wi‑Fi access point
 * Add a static route from your LAN through the Gateway’s home-network IP (see examples below)
+* For hybrid mode, use a transparent Wi‑Fi bridge forwarding to `192.168.91.1:443`: set `host` to the gateway’s LAN address and `wifi_host` (proxy: `PW_WIFI_HOST`) to the bridge’s LAN address
 
 > **Note:** Some firmware versions (25.10.0+) may block routed access to 192.168.91.1. In that case, connect directly to the Gateway Wi‑Fi.
 
@@ -360,7 +363,7 @@ pyPowerwall accepts the gateway password via `PW_GW_PWD` (the full password from
 | Mode | `PW_GW_PWD` | `PW_PASSWORD` | `PW_RSA_KEY_PATH` | `PW_HOST` |
 |------|:-----------:|:-------------:|:------------------:|:---------:|
 | Option 4 full (WiFi) | required | — | — | 192.168.91.1 |
-| Option 4 hybrid (WiFi) | required | required | — | 192.168.91.1 |
+| Option 4 hybrid (WiFi) | required | required | — | 192.168.91.1 (or `:443`), or gateway LAN IP + `PW_WIFI_HOST` |
 | Option 5 basic (LAN) | — | required | — | vendor subnet IP |
 | Option 5 v1r (LAN) | required | auto-derived | required | vendor subnet IP |
 | Option 1 local API | — | required | — | any |
@@ -697,7 +700,9 @@ print("System Status: %r\n" % pw.system_status())
     gw_pwd = None             # Full gateway password from QR sticker; used for TEDAPI (mode 4)
                                 and auto-derived (last 5 chars) for v1r login (mode 5)
     rsa_key_path = None       # Path to RSA-4096 private key for v1r LAN TEDapi (Powerwall 3)
-    wifi_host = None          # WiFi TEDAPI host for follower fallback and signed v1r
+    wifi_host = None          # WiFi TEDAPI host for follower fallback and signed v1r,
+                                and for hybrid TEDAPI when host is not
+                                192.168.91.1 (or 192.168.91.1:443)
     tedapi_api_version = "V2024_06"  # TEDAPI query/protobuf set: "V2024_06" (default,
                                 #   legacy QueryType path) or "V2026_06" (pre-signed
                                 #   GraphQL / bearer path)

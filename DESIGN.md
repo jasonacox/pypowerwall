@@ -91,7 +91,7 @@ graph TB
 | Mode | Trigger | Backend class | Transport |
 |------|---------|---------------|-----------|
 | **local** | `host` + customer `password` | `PyPowerwallLocal` | Gateway REST (`https://<host>/api/...`), cookie or bearer auth |
-| **hybrid** | `host` + `password` + `gw_pwd`, host is `192.168.91.1` | `PyPowerwallLocal` with embedded `TEDAPI` | REST for most data; TEDAPI for vitals |
+| **hybrid** | `host` + `password` + `gw_pwd` (`host` is `192.168.91.1` / `:443`, or `wifi_host` is set) | `PyPowerwallLocal` with embedded `TEDAPI` | REST for most data; TEDAPI for vitals |
 | **tedapi (full)** | `gw_pwd` only, no customer password | `PyPowerwallTEDAPI` | Protobuf to `192.168.91.1` |
 | **v1r** | `rsa_key_path` set (PW3 wired LAN) | `PyPowerwallTEDAPI` with `TEDAPIv1r` transport | RSA-4096-signed RoutableMessage; optional `wifi_host` fallback |
 | **cloud** | `cloudmode=True` or empty `host` | `PyPowerwallCloud` | Tesla Owner API via bundled teslapy |
@@ -102,7 +102,7 @@ Mode resolution happens in two stages:
 1. **`Powerwall.__init__`** ([pypowerwall/__init__.py](pypowerwall/__init__.py)) — determines the initial `self.mode` from parameters. With `auto_select=True`: prefer local if `host` is set, else fleetapi if `.pypowerwall.fleetapi` exists in `authpath`, else cloud if `.pypowerwall.auth` exists. Then `_validate_init_configuration()` validates host/email formats and file-path writability, raising `PyPowerwallInvalidConfigurationParameter` on error.
 2. **`Powerwall.connect(retry)`** — tries the selected mode; on failure, degrades circularly: local → fleetapi → cloud → local (up to 3 attempts; with `retry_modes=True` it sleeps 30s after each cycle and retries indefinitely). A backend signals failure by **raising** from `authenticate()` — that is the fallback trigger. On success, `self.client` holds the connected backend.
 
-Within local mode, `connect()` further selects: `rsa_key_path` set → v1r; `gw_pwd` without password → full TEDAPI (customer password auto-derived as `gw_pwd[-5:]` for v1r); both passwords → hybrid.
+Within local mode, `connect()` further selects: `rsa_key_path` set → v1r; `gw_pwd` without password → full TEDAPI (customer password auto-derived as `gw_pwd[-5:]` for v1r); both passwords → hybrid (TEDAPI uses `wifi_host` when `host` is not `192.168.91.1` / `:443`).
 
 ## Data Flow
 

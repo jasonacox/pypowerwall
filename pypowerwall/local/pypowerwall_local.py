@@ -24,7 +24,8 @@ _NEG_CACHE = object()
 class PyPowerwallLocal(PyPowerwallBase):
 
     def __init__(self, host: str, password: str, email: str, timezone: str, timeout: Union[int, Tuple[int, int]],
-                 pwcacheexpire: int, poolmaxsize: int, authmode: str, cachefile: str, gw_pw: str = None):
+                 pwcacheexpire: int, poolmaxsize: int, authmode: str, cachefile: str, gw_pw: str = None,
+                 wifi_host: str = None):
         super().__init__(email)
         self.host = host
         self.password = password
@@ -40,6 +41,7 @@ class PyPowerwallLocal(PyPowerwallBase):
         self.pwcooldown = 0  # rate limit cooldown time - pause api calls
         self.vitals_api = True  # vitals api is available for local mode
         self.gw_pw = gw_pw  # Powerwall Gateway password for TEDAPI
+        self.wifi_host = wifi_host  # WiFi TEDAPI host for hybrid mode (e.g. a bridge)
         self.tedapi = None  # TEDAPI object
         self.pw3 = False  # Powerwall 3 detected
 
@@ -83,15 +85,23 @@ class PyPowerwallLocal(PyPowerwallBase):
         # that hybrid TEDAPI mode activates regardless of whether the user appended the
         # default port. Any other port (e.g. a NAT/travel-router address) cannot route
         # to the gateway's link-local TEDAPI endpoint, so only port 443 is allowed.
+        # A configured wifi_host (for example a transparent WiFi bridge forwarding to
+        # 192.168.91.1:443) can provide the TEDAPI endpoint when host is the local API
+        # on a different address. Keep the existing GW_IP path unchanged when host
+        # already is the gateway's WiFi address.
         if self.gw_pw and (self.host == GW_IP or self.host == f"{GW_IP}:443"):
             # TEDAPI is requested now test
             self.tedapi = TEDAPI(self.gw_pw)
-            if self.tedapi.connect():
-                log.debug('TEDAPI connected - Vitals metrics enabled')
-                self.pw3 = self.tedapi.pw3
-            else:
-                log.debug('TEDAPI connection failed - continuing')
-                self.tedapi = None
+        elif self.gw_pw and self.wifi_host:
+            self.tedapi = TEDAPI(self.gw_pw, host=self.wifi_host)
+        else:
+            return
+        if self.tedapi.connect():
+            log.debug('TEDAPI connected - Vitals metrics enabled')
+            self.pw3 = self.tedapi.pw3
+        else:
+            log.debug('TEDAPI connection failed - continuing')
+            self.tedapi = None
 
     def _get_session(self):
         # Login and create a new session
